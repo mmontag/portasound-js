@@ -71,12 +71,6 @@
   font-weight: 600;
 }
 
-.piano-qwerty-hint {
-  font-size: 11px;
-  color: #8f8f8f;
-  margin-left: 6px;
-}
-
 .piano-octave-readout {
   font-size: 11px;
   color: var(--text);
@@ -233,10 +227,4 @@
   line-height: 1;
   opacity: 0.6;
   pointer-events: none;
-}
-
-@media (max-width: 720px) {
-  .piano-qwerty-hint {
-    display: none;
-  }
 }

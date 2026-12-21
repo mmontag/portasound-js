@@ -404,9 +404,6 @@ export function PianoKeyboard({
             aria-hidden="true"
           />
           <span className="piano-device-label">{deviceLabel}</span>
-          <span className="piano-qwerty-hint">
-            QWERTY: A–&apos; ({formatMidiNote(qwertyBaseMidi)}–{formatMidiNote(qwertyBaseMidi + 17)}) &middot; Z/X: Oct
-          </span>
         </div>
 
         <div className="piano-toolbar-group piano-controls">
