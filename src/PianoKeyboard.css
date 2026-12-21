@@ -145,8 +145,8 @@
 .piano-keys {
   position: relative;
   display: flex;
-  min-width: 660px;
-  max-width: 1160px;
+  min-width: 792px;
+  max-width: 1440px;
   height: 104px;
   margin: 0 auto;
   touch-action: none;
@@ -227,19 +227,10 @@
   color: #252000;
 }
 
-.key-qwerty {
-  font-size: 9px;
-  font-weight: 600;
-  line-height: 1;
-  opacity: 0.72;
-  pointer-events: none;
-}
-
 .key-note {
   font-size: 9px;
   font-weight: 700;
   line-height: 1;
-  margin-top: 2px;
   opacity: 0.6;
   pointer-events: none;
 }

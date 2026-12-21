@@ -2,16 +2,16 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import './PianoKeyboard.css';
 
 const COLLAPSED_STORAGE_KEY = 'portasound_keyboard_collapsed';
-const NUM_OCTAVES = 3;
-const TOTAL_KEYS = NUM_OCTAVES * 12 + 1; // 37 keys (3 octaves + top C)
-const MIN_BASE_OCTAVE = 1;
-const MAX_BASE_OCTAVE = 5;
-const DEFAULT_BASE_OCTAVE = 3; // Displays C3..C6; QWERTY maps to middle octave C4..F5
+const NUM_OCTAVES = 5;
+const TOTAL_KEYS = NUM_OCTAVES * 12 + 1; // 61 keys (5 octaves + top C)
+const MIN_BASE_OCTAVE = 0;
+const MAX_BASE_OCTAVE = 4;
+const DEFAULT_BASE_OCTAVE = 2; // Displays C2..C7; QWERTY maps to middle octave C4..F5
 
 const NOTE_NAMES = ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B'];
 const BLACK_SEMITONES = new Set([1, 3, 6, 8, 10]);
 
-// Physical key codes -> semitone offset from QWERTY root (baseOctave + 1)
+// Physical key codes -> semitone offset from QWERTY root (baseOctave + 2)
 const QWERTY_CODE_TO_SEMITONE = {
   KeyA: 0,
   KeyW: 1,
@@ -33,9 +33,15 @@ const QWERTY_CODE_TO_SEMITONE = {
   Quote: 17,
 };
 
-const SEMITONE_TO_LABEL = [
-  'A', 'W', 'S', 'E', 'D', 'F', 'T', 'G', 'Y', 'H', 'U', 'J', 'K', 'O', 'L', 'P', ';', "'",
-];
+function computeVelocityFromPointer(event) {
+  const el = event && event.currentTarget;
+  if (!el || typeof el.getBoundingClientRect !== 'function') return 105;
+  const rect = el.getBoundingClientRect();
+  if (!rect || rect.height <= 0) return 105;
+  const ratio = Math.min(Math.max((event.clientY - rect.top) / rect.height, 0), 1);
+  // Top edge = 0% (clamped to MIDI velocity 1 so it stays a valid Note On), bottom edge = 100% (127)
+  return Math.max(1, Math.round(ratio * 127));
+}
 
 function formatMidiNote(midi) {
   const octave = Math.floor(midi / 12) - 1;
@@ -91,8 +97,8 @@ export function PianoKeyboard({
   const callbacksRef = useRef({ onNoteOn, onNoteOff, onSustainChange, onAllNotesOff });
   callbacksRef.current = { onNoteOn, onNoteOff, onSustainChange, onAllNotesOff };
 
-  const baseMidi = (baseOctave + 1) * 12; // e.g. baseOctave 3 -> MIDI 48 (C3)
-  const qwertyBaseMidi = (baseOctave + 2) * 12; // Middle octave on the 3-octave bed (C4 = 60)
+  const baseMidi = (baseOctave + 1) * 12; // e.g. baseOctave 2 -> MIDI 36 (C2)
+  const qwertyBaseMidi = (baseOctave + 3) * 12; // Center octave on the 5-octave bed (C4 = 60)
 
   const syncUserActiveNotes = useCallback(() => {
     const next = new Set();
@@ -335,18 +341,12 @@ export function PianoKeyboard({
       const midi = baseMidi + i;
       const semi = midi % 12;
       const isBlack = BLACK_SEMITONES.has(semi);
-      const qwertyOffset = midi - qwertyBaseMidi;
-      const qwertyLabel =
-        qwertyOffset >= 0 && qwertyOffset < SEMITONE_TO_LABEL.length
-          ? SEMITONE_TO_LABEL[qwertyOffset]
-          : '';
       const noteName = formatMidiNote(midi);
 
       if (isBlack) {
         blacks.push({
           midi,
           noteName,
-          qwertyLabel,
           whiteIndexBefore: whiteIndex - 1,
         });
       } else {
@@ -354,7 +354,6 @@ export function PianoKeyboard({
           midi,
           noteName,
           isC: semi === 0,
-          qwertyLabel,
           whiteIndex,
         });
         whiteIndex++;
@@ -362,7 +361,7 @@ export function PianoKeyboard({
     }
 
     return { whiteKeys: whites, blackKeys: blacks };
-  }, [baseMidi, qwertyBaseMidi]);
+  }, [baseMidi]);
 
   const handleKeyPointerDown = (midi, e) => {
     e.preventDefault();
@@ -372,7 +371,7 @@ export function PianoKeyboard({
       triggerNoteOff(prev);
     }
     pointerNotesRef.current.set(e.pointerId, midi);
-    triggerNoteOn(midi, 108);
+    triggerNoteOn(midi, computeVelocityFromPointer(e));
     syncUserActiveNotes();
   };
 
@@ -385,7 +384,7 @@ export function PianoKeyboard({
       triggerNoteOff(prev);
     }
     pointerNotesRef.current.set(e.pointerId, midi);
-    triggerNoteOn(midi, 105);
+    triggerNoteOn(midi, computeVelocityFromPointer(e));
     syncUserActiveNotes();
   };
 
@@ -491,7 +490,6 @@ export function PianoKeyboard({
                   onPointerDown={(e) => handleKeyPointerDown(key.midi, e)}
                   onPointerEnter={(e) => handleKeyPointerEnter(key.midi, e)}
                 >
-                  {key.qwertyLabel && <span className="key-qwerty">{key.qwertyLabel}</span>}
                   {key.isC && <span className="key-note">{key.noteName}</span>}
                 </button>
               );
@@ -514,9 +512,7 @@ export function PianoKeyboard({
                   aria-label={key.noteName}
                   onPointerDown={(e) => handleKeyPointerDown(key.midi, e)}
                   onPointerEnter={(e) => handleKeyPointerEnter(key.midi, e)}
-                >
-                  {key.qwertyLabel && <span className="key-qwerty">{key.qwertyLabel}</span>}
-                </button>
+                />
               );
             })}
           </div>
