@@ -1,10 +1,12 @@
 {
   "name": "portasound-js",
   "version": "0.0.0",
+  "type": "module",
   "scripts": {
     "dev": "vite",
     "build": "vite build",
-    "serve": "vite preview"
+    "serve": "vite preview",
+    "test": "node --test"
   },
   "dependencies": {
     "lodash-es": "^4.17.21",
