@@ -13,6 +13,7 @@ import {
   paramsTestBench,
 } from './portasound.js';
 import { DSR2000_FACTORY_PRESETS } from './dsr2000Presets.js';
+import { PSS480_FACTORY_PRESETS } from './pss480Presets.js';
 
 export const STORE_KEY = 'portasound_presets_v2';
 export const STORE_VERSION = 2;
@@ -61,6 +62,7 @@ export function getDefaultValues(layoutKey) {
 }
 
 const FACTORY_PRESETS_BY_LAYOUT = {
+  pss480: PSS480_FACTORY_PRESETS.map((p) => ({ ...p, isFactory: true })),
   dsr2000: DSR2000_FACTORY_PRESETS.map((p) => ({ ...p, isFactory: true })),
 };
 

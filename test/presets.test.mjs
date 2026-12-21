@@ -233,4 +233,22 @@ describe('Preset CRUD and derived dirty state', () => {
     assert.equal(saved.savedPreset.name, '11 Vibraphone');
     assert.notEqual(saved.savedPreset.id, vib.id);
   });
+
+  it('exposes all 100 PSS-480/780 factory ROM voices with valid parameter ranges', () => {
+    const pssFactory = getFactoryPresets('pss480');
+    assert.equal(pssFactory.length, 101); // Init + 100 ROM voices (00..99)
+    assert.equal(pssFactory[0].id, INIT_PRESET_ID);
+    assert.equal(pssFactory[1].id, 'factory:pss480:00');
+    assert.equal(pssFactory[1].name, '00 Piano 1');
+    assert.equal(pssFactory[100].id, 'factory:pss480:99');
+    assert.equal(pssFactory[100].name, '99 Sine Wave');
+
+    const pssDefaults = getDefaultValues('pss480');
+    for (let i = 1; i < pssFactory.length; i++) {
+      assert.equal(pssFactory[i].values.length, pssDefaults.length);
+    }
+
+    assert.equal(isFactoryPresetId('pss480', 'factory:pss480:91'), true);
+    assert.equal(isFactoryPresetId('dsr2000', 'factory:pss480:91'), false);
+  });
 });
