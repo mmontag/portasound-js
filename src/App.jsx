@@ -1120,20 +1120,21 @@ class App extends React.Component {
               >
                 Save As
               </button>
-              <button
-                type="button"
-                className="box-button neutral"
-                onClick={this.handleRevertPreset}
-              >
-                Revert
-              </button>
+              {!isActiveFactory && (
+                <button
+                  type="button"
+                  className="box-button"
+                  onClick={this.handleDeletePreset}
+                >
+                  Delete
+                </button>
+              )}
               <button
                 type="button"
                 className="box-button"
-                onClick={this.handleDeletePreset}
-                disabled={isActiveFactory}
+                onClick={this.handleRevertPreset}
               >
-                Delete
+                Revert
               </button>
               <span className="preset-actions-divider" aria-hidden="true" />
               <button
