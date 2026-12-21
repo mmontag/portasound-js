@@ -84,3 +84,21 @@ input[type=range]:focus::-ms-fill-lower {
 input[type=range]:focus::-ms-fill-upper {
   background: #282828;
 }
+
+@media (max-width: 540px) {
+  input[type=range] {
+    height: 27px;
+  }
+  input[type=range]::-webkit-slider-runnable-track {
+    height: 26px;
+  }
+  input[type=range]::-webkit-slider-thumb {
+    height: 24px;
+  }
+  input[type=range]::-moz-range-track {
+    height: 26px;
+  }
+  input[type=range]::-moz-range-thumb {
+    height: 24px;
+  }
+}

@@ -396,6 +396,7 @@ export function PianoKeyboard({
       ref={dockRef}
       className={`piano-dock ${collapsed ? 'collapsed' : ''}`.trim()}
       aria-label="On-screen synthesizer keyboard"
+      onContextMenu={(e) => e.preventDefault()}
     >
       <div className="piano-toolbar">
         <div className="piano-toolbar-group piano-status">

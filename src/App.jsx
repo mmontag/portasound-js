@@ -1063,7 +1063,7 @@ class App extends React.Component {
       <div className="App">
         <div className="app-top">
           <header>
-            <div>
+            <div className="header-logo">
               <img src="/images/portasound-cyan.png" alt="Portasound" />
               <img src="/images/js.png" alt="JS" />
             </div>
@@ -1113,44 +1113,46 @@ class App extends React.Component {
                   </optgroup>
                 )}
               </select>{' '}
-              <button
-                type="button"
-                className="box-button cyan"
-                onClick={this.handleSavePreset}
-              >
-                Save As
-              </button>
-              {!isActiveFactory && (
+              <span className="preset-actions">
+                <button
+                  type="button"
+                  className="box-button cyan"
+                  onClick={this.handleSavePreset}
+                >
+                  Save As
+                </button>
+                {!isActiveFactory && (
+                  <button
+                    type="button"
+                    className="box-button"
+                    onClick={this.handleDeletePreset}
+                  >
+                    Delete
+                  </button>
+                )}
                 <button
                   type="button"
                   className="box-button"
-                  onClick={this.handleDeletePreset}
+                  onClick={this.handleRevertPreset}
                 >
-                  Delete
+                  Revert
                 </button>
-              )}
-              <button
-                type="button"
-                className="box-button"
-                onClick={this.handleRevertPreset}
-              >
-                Revert
-              </button>
-              <span className="preset-actions-divider" aria-hidden="true" />
-              <button
-                type="button"
-                className="box-button neutral"
-                onClick={this.handleExportSysex}
-              >
-                Export syx
-              </button>
-              <button
-                type="button"
-                className="box-button neutral"
-                onClick={this.handleImportClick}
-              >
-                Import syx
-              </button>
+                <span className="preset-actions-divider" aria-hidden="true" />
+                <button
+                  type="button"
+                  className="box-button neutral"
+                  onClick={this.handleExportSysex}
+                >
+                  Export syx
+                </button>
+                <button
+                  type="button"
+                  className="box-button neutral"
+                  onClick={this.handleImportClick}
+                >
+                  Import syx
+                </button>
+              </span>
               <input
                 ref={this.fileInputRef}
                 type="file"
