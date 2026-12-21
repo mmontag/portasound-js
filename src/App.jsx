@@ -593,10 +593,10 @@ class App extends React.Component {
               <div className="preset-actions-buttons">
                 <button
                   type="button"
-                  className="box-button"
+                  className="box-button cyan"
                   onClick={this.handleSavePreset}
                 >
-                  Save
+                  Save As
                 </button>
                 <button
                   type="button"
