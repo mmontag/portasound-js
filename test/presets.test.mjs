@@ -74,7 +74,7 @@ describe('Preset store persistence & legacy migration', () => {
 });
 
 describe('Preset CRUD and derived dirty state', () => {
-  it('creates a new preset when saving from Init and updates in place for user presets', () => {
+  it('overwrites on same name and creates a new preset on different name or from Init', () => {
     const defaults = getDefaultValues('pss480');
     const edited = defaults.slice();
     edited[5] = 77;
@@ -85,19 +85,31 @@ describe('Preset CRUD and derived dirty state', () => {
     assert.equal(r1.savedPreset.name, 'Custom');
     assert.equal(r1.presets.length, 1);
 
-    // Updating the saved user preset in place (including rename)
+    // Same name overwrites the selected user preset in place
     const edited2 = edited.slice();
     edited2[6] = 55;
-    const r2 = savePreset(r1.presets, r1.savedPreset.id, 'Warm Pad', edited2);
+    const r2 = savePreset(r1.presets, r1.savedPreset.id, 'Custom', edited2);
     assert.equal(r2.created, false);
     assert.equal(r2.presets.length, 1);
     assert.equal(r2.savedPreset.id, r1.savedPreset.id);
-    assert.equal(r2.savedPreset.name, 'Warm Pad');
     assert.equal(r2.savedPreset.values[6], 55);
 
-    // Blank name keeps existing name
-    const r3 = savePreset(r2.presets, r2.savedPreset.id, '   ', edited2);
+    // Different name creates a new preset without modifying the original
+    const r3 = savePreset(r2.presets, r2.savedPreset.id, 'Warm Pad', edited2);
+    assert.equal(r3.created, true);
+    assert.equal(r3.presets.length, 2);
     assert.equal(r3.savedPreset.name, 'Warm Pad');
+    assert.equal(r3.presets[0].name, 'Custom');
+
+    // Entering a different existing preset's name auto-suffixes instead of clobbering it
+    const r4 = savePreset(r3.presets, r3.savedPreset.id, 'Custom', edited2);
+    assert.equal(r4.created, true);
+    assert.equal(r4.savedPreset.name, 'Custom (2)');
+
+    // Blank name overwrites existing preset keeping its name
+    const r5 = savePreset(r4.presets, r3.savedPreset.id, '   ', edited2);
+    assert.equal(r5.created, false);
+    assert.equal(r5.savedPreset.name, 'Warm Pad');
   });
 
   it('deduplicates names on Save As', () => {

@@ -273,38 +273,28 @@ export function savePreset(presets, activePresetId, rawName, values) {
   const trimmed = (rawName || '').trim();
   const now = Date.now();
 
-  if (activePresetId === INIT_PRESET_ID) {
-    const baseName = !trimmed || trimmed.toLowerCase() === INIT_PRESET_NAME.toLowerCase()
-      ? 'Custom'
-      : trimmed;
-    const savedPreset = {
-      id: createPresetId(),
-      name: makeUniqueName(baseName, presets),
-      values: values.slice(),
-      updatedAt: now,
-    };
-    return {
-      presets: [...presets, savedPreset],
-      savedPreset,
-      created: true,
-    };
+  if (activePresetId !== INIT_PRESET_ID) {
+    const existing = presets.find((p) => p.id === activePresetId);
+    if (existing && (!trimmed || trimmed.toLowerCase() === existing.name.toLowerCase())) {
+      const savedPreset = {
+        ...existing,
+        name: trimmed || existing.name,
+        values: values.slice(),
+        updatedAt: now,
+      };
+      return {
+        presets: presets.map((p) => (p.id === activePresetId ? savedPreset : p)),
+        savedPreset,
+        created: false,
+      };
+    }
   }
 
-  const existing = presets.find((p) => p.id === activePresetId);
-  if (!existing) {
-    return savePresetAs(presets, trimmed || 'Custom', values);
-  }
-
-  const savedPreset = {
-    ...existing,
-    name: trimmed || existing.name,
-    values: values.slice(),
-    updatedAt: now,
-  };
+  const { presets: nextPresets, savedPreset } = savePresetAs(presets, trimmed, values);
   return {
-    presets: presets.map((p) => (p.id === activePresetId ? savedPreset : p)),
+    presets: nextPresets,
     savedPreset,
-    created: false,
+    created: true,
   };
 }
 

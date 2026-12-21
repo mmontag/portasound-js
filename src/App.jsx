@@ -11,7 +11,6 @@ import {
   loadStore,
   saveStore,
   savePreset,
-  savePresetAs,
   deletePreset,
   importSysexVoices,
   toSysexFilename,
@@ -164,15 +163,17 @@ class App extends React.Component {
     });
   };
 
-  saveCurrentPreset = (afterSave) => {
+  saveCurrentPreset = (afterSave, nameOverride = undefined) => {
     const { layoutKey, presetsByLayout, activePresetByLayout, workingValues } = this.state;
     const activeId = this.getActivePresetId();
     const saved = this.getSavedPreset();
+    const targetName =
+      nameOverride !== undefined ? nameOverride : saved ? saved.name : INIT_PRESET_NAME;
     const currentList = presetsByLayout[layoutKey] || [];
     const { presets: nextList, savedPreset, created } = savePreset(
       currentList,
       activeId,
-      saved ? saved.name : INIT_PRESET_NAME,
+      targetName,
       workingValues
     );
 
@@ -197,21 +198,15 @@ class App extends React.Component {
   };
 
   handleSavePreset = () => {
-    if (!this.isDirty()) return;
-    if (this.getActivePresetId() === INIT_PRESET_ID) {
-      this.handleSaveAsPreset();
-      return;
-    }
-    this.saveCurrentPreset();
-  };
-
-  handleSaveAsPreset = () => {
     const saved = this.getSavedPreset();
     const defaultName = saved ? saved.name : 'Custom';
 
     this.setState({
       confirmDialog: {
-        title: 'Save Preset As',
+        title: 'Save Preset',
+        message: saved
+          ? `Press Enter to overwrite "${saved.name}", or enter a new name to save a copy.`
+          : 'Enter a name for the new preset.',
         input: {
           label: 'Preset Name',
           defaultValue: defaultName,
@@ -223,30 +218,7 @@ class App extends React.Component {
         ],
         onResolve: (result, enteredName) => {
           if (result !== 'save') return;
-
-          const { layoutKey, presetsByLayout, activePresetByLayout, workingValues } = this.state;
-          const currentList = presetsByLayout[layoutKey] || [];
-          const { presets: nextList, savedPreset } = savePresetAs(
-            currentList,
-            enteredName,
-            workingValues
-          );
-
-          const nextPresetsByLayout = { ...presetsByLayout, [layoutKey]: nextList };
-          const nextActiveByLayout = { ...activePresetByLayout, [layoutKey]: savedPreset.id };
-
-          this.setState(
-            {
-              presetsByLayout: nextPresetsByLayout,
-              activePresetByLayout: nextActiveByLayout,
-              workingValues: savedPreset.values.slice(),
-              statusMessage: `Saved new preset "${savedPreset.name}".`,
-              statusIsError: false,
-            },
-            () => {
-              this.persistStore(layoutKey, nextPresetsByLayout, nextActiveByLayout);
-            }
-          );
+          this.saveCurrentPreset(undefined, enteredName);
         },
       },
     });
@@ -625,13 +597,6 @@ class App extends React.Component {
                   onClick={this.handleSavePreset}
                 >
                   Save
-                </button>
-                <button
-                  type="button"
-                  className="box-button cyan"
-                  onClick={this.handleSaveAsPreset}
-                >
-                  Save As
                 </button>
                 <button
                   type="button"
