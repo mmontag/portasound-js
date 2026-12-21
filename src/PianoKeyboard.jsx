@@ -51,7 +51,7 @@ function shouldIgnoreKeyEvent(event) {
   if (target.isContentEditable) return true;
 
   const tag = target.tagName;
-  if (tag === 'TEXTAREA' || tag === 'SELECT') return true;
+  if (tag === 'TEXTAREA') return true;
   if (tag === 'INPUT' && target.type !== 'range') return true;
   return false;
 }
