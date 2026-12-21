@@ -9,7 +9,7 @@ export function TestBench(p) {
     for (let i = j * SLIDERS_PER_GROUP; i < p.params.length && i < (j+1) * SLIDERS_PER_GROUP; i++) {
       sliders.push(
         <>
-          <PortasoundSlider {...p.params[i]} value={p.values[i]} handleParamChange={p.handleParamChange} label={
+          <PortasoundSlider {...p.params[i]} value={p.values[i]} savedValue={p.savedValues[i]} handleParamChange={p.handleParamChange} label={
             <>
               <b>{p.params[i].shortName}</b>
               <span>{p.values[i].toString(2).padStart(4, '0')} <span

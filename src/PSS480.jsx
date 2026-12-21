@@ -9,7 +9,7 @@ export function PSS480(p) {
       <div className="param-subgroup">
         <h3 className="label">&nbsp;</h3>
         {[0, 29].map(idx =>
-          <PortasoundSlider {...p.params[idx]} value={p.values[idx]} handleParamChange={p.handleParamChange}/>
+          <PortasoundSlider {...p.params[idx]} value={p.values[idx]} savedValue={p.savedValues[idx]} handleParamChange={p.handleParamChange}/>
         )}
         <div className="button-column">
           {[35, 36].map(idx => <>
@@ -20,7 +20,7 @@ export function PSS480(p) {
       <div className="param-subgroup">
         <h3 className="label">Low Freq Oscillator</h3>
         {[30, 31, 34].map(idx =>
-          <PortasoundSlider {...p.params[idx]} value={p.values[idx]} handleParamChange={p.handleParamChange}/>
+          <PortasoundSlider {...p.params[idx]} value={p.values[idx]} savedValue={p.savedValues[idx]} handleParamChange={p.handleParamChange}/>
         )}
       </div>
       <div className="param-subgroup">
@@ -40,7 +40,7 @@ export function PSS480(p) {
       <div className="param-subgroup">
         <h3 className="label">Oscillator</h3>
         {[6, 4, 2, 22].map(idx =>
-          <PortasoundSlider {...p.params[idx]} value={p.values[idx]} handleParamChange={p.handleParamChange}/>
+          <PortasoundSlider {...p.params[idx]} value={p.values[idx]} savedValue={p.savedValues[idx]} handleParamChange={p.handleParamChange}/>
         )}
         <div className="button-column">
           {[16, 18].map(idx => <>
@@ -51,13 +51,13 @@ export function PSS480(p) {
       <div className="param-subgroup">
         <h3 className="label">Envelope</h3>
         {[14, 20, 26, 24, 28, 33].map(idx =>
-          <PortasoundSlider {...p.params[idx]} value={p.values[idx]} handleParamChange={p.handleParamChange}/>
+          <PortasoundSlider {...p.params[idx]} value={p.values[idx]} savedValue={p.savedValues[idx]} handleParamChange={p.handleParamChange}/>
         )}
       </div>
       <div className="param-subgroup">
         <h3 className="label">Key Scaling</h3>
         {[10, 9, 12].map(idx =>
-          <PortasoundSlider {...p.params[idx]} value={p.values[idx]} handleParamChange={p.handleParamChange}/>
+          <PortasoundSlider {...p.params[idx]} value={p.values[idx]} savedValue={p.savedValues[idx]} handleParamChange={p.handleParamChange}/>
         )}
       </div>
     </div>
@@ -66,7 +66,7 @@ export function PSS480(p) {
       <div className="param-subgroup">
         <h3 className="label">Oscillator</h3>
         {[5, 3, 1, 21].map(idx =>
-          <PortasoundSlider {...p.params[idx]} value={p.values[idx]} handleParamChange={p.handleParamChange}/>
+          <PortasoundSlider {...p.params[idx]} value={p.values[idx]} savedValue={p.savedValues[idx]} handleParamChange={p.handleParamChange}/>
         )}
         <div className="button-column">
           {[15, 17].map(idx => <>
@@ -77,13 +77,13 @@ export function PSS480(p) {
       <div className="param-subgroup">
         <h3 className="label">Envelope</h3>
         {[13, 19, 25, 23, 27, 32].map(idx =>
-          <PortasoundSlider {...p.params[idx]} value={p.values[idx]} handleParamChange={p.handleParamChange}/>
+          <PortasoundSlider {...p.params[idx]} value={p.values[idx]} savedValue={p.savedValues[idx]} handleParamChange={p.handleParamChange}/>
         )}
       </div>
       <div className="param-subgroup">
         <h3 className="label">Key Scaling</h3>
         {[8, 7, 11].map(idx =>
-          <PortasoundSlider {...p.params[idx]} value={p.values[idx]} handleParamChange={p.handleParamChange}/>
+          <PortasoundSlider {...p.params[idx]} value={p.values[idx]} savedValue={p.savedValues[idx]} handleParamChange={p.handleParamChange}/>
         )}
       </div>
     </div>

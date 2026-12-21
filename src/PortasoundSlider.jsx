@@ -51,10 +51,21 @@ class PortasoundSlider extends PureComponent {
     }, TRANSIENT_BUBBLE_MS);
   };
 
-  handlePointerDown = () => {
+  handlePointerDown = (e) => {
+    if (e.button !== 0) return;
     this.clearHideTimer();
     this.attachPointerEnd();
     this.setState({ isDragging: true, showTransient: false });
+  };
+
+  handleContextMenu = (e) => {
+    e.preventDefault();
+    const { idx, savedValue, defaultValue, handleParamChange } = this.props;
+    const resetValue = savedValue !== undefined ? savedValue : defaultValue;
+    if (resetValue !== undefined) {
+      handleParamChange(idx, resetValue);
+      this.showMomentarily();
+    }
   };
 
   handlePointerEnd = () => {
@@ -99,7 +110,7 @@ class PortasoundSlider extends PureComponent {
     return (
       <div key={'vert' + idx} className='vertical-slider-with-label' title={name}>
         <div className='label'>{ label || shortName}</div>
-        <div className='vertical-slider'>
+        <div className='vertical-slider' onContextMenu={this.handleContextMenu}>
           <div className='range-container'>
             <input type='range' min='0' max={range - 1}
                    value={value}

@@ -1043,6 +1043,8 @@ class App extends React.Component {
     const factoryPresets = getFactoryPresets(layoutKey);
     const userPresets = presetsByLayout[layoutKey] || [];
     const activePresetId = this.getActivePresetId();
+    const activePreset = this.getActivePreset();
+    const savedValues = activePreset ? activePreset.values : getDefaultValues(layoutKey);
     const dirty = this.isDirty();
     const isActiveFactory = isFactoryPresetId(layoutKey, activePresetId);
     const LayoutComponent = LAYOUT_COMPONENTS[layoutKey];
@@ -1204,6 +1206,7 @@ class App extends React.Component {
           <LayoutComponent
             params={params}
             values={workingValues}
+            savedValues={savedValues}
             handleParamChange={this.handleParamChange}
             toggleDemo={this.toggleDemo}
             demoPlaying={demoPlaying}

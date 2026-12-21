@@ -17,7 +17,7 @@ export function DSR2000(p) {
       <h2 className="param-group-label label">Global</h2>
       <div className="param-subgroup">
         <h3 className="label">&nbsp;</h3>
-        <PortasoundSlider {...p.params[0]} value={p.values[0]} handleParamChange={p.handleParamChange}/>
+        <PortasoundSlider {...p.params[0]} value={p.values[0]} savedValue={p.savedValues[0]} handleParamChange={p.handleParamChange}/>
 
         <div className="inline">
         <table className="algorithms"><tbody>
@@ -36,7 +36,7 @@ export function DSR2000(p) {
         </tbody></table>
         </div>
         {[1, 2].map(idx =>
-          <PortasoundSlider key={idx} {...p.params[idx]} value={p.values[idx]} handleParamChange={p.handleParamChange}/>
+          <PortasoundSlider key={idx} {...p.params[idx]} value={p.values[idx]} savedValue={p.savedValues[idx]} handleParamChange={p.handleParamChange}/>
         )}
         <div className="button-column">
           {[3, 4].map(idx =>
@@ -47,7 +47,7 @@ export function DSR2000(p) {
       <div className="param-subgroup">
         <h3 className="label">Low Freq Oscillator</h3>
         {[6, 7, 8, 9, 10, 11, 12, 13].map(idx =>
-          <PortasoundSlider key={idx} {...p.params[idx]} value={p.values[idx]} handleParamChange={p.handleParamChange}/>
+          <PortasoundSlider key={idx} {...p.params[idx]} value={p.values[idx]} savedValue={p.savedValues[idx]} handleParamChange={p.handleParamChange}/>
         )}
       </div>
       <div className="param-subgroup">
@@ -70,7 +70,7 @@ export function DSR2000(p) {
         <div className="param-subgroup">
           <h3 className="label">Oscillator</h3>
           {[0, 1, 2, 3, 4].map(opToParamIdxFn(op)).map(idx =>
-            <PortasoundSlider key={idx} {...p.params[idx]} value={p.values[idx]} handleParamChange={p.handleParamChange}/>
+            <PortasoundSlider key={idx} {...p.params[idx]} value={p.values[idx]} savedValue={p.savedValues[idx]} handleParamChange={p.handleParamChange}/>
           )}
           <div className="button-column">
             {[5, 7].map(opToParamIdxFn(op)).map(idx =>
@@ -81,13 +81,13 @@ export function DSR2000(p) {
         <div className="param-subgroup">
           <h3 className="label">Envelope</h3>
           {[8, 9, 10, 11, 12].map(opToParamIdxFn(op)).map(idx =>
-            <PortasoundSlider key={idx} {...p.params[idx]} value={p.values[idx]} handleParamChange={p.handleParamChange}/>
+            <PortasoundSlider key={idx} {...p.params[idx]} value={p.values[idx]} savedValue={p.savedValues[idx]} handleParamChange={p.handleParamChange}/>
           )}
         </div>
         <div className="param-subgroup">
           <h3 className="label">Key Scaling</h3>
           {[13, 14, 15, 16].map(opToParamIdxFn(op)).map(idx =>
-            <PortasoundSlider key={idx} {...p.params[idx]} value={p.values[idx]} handleParamChange={p.handleParamChange}/>
+            <PortasoundSlider key={idx} {...p.params[idx]} value={p.values[idx]} savedValue={p.savedValues[idx]} handleParamChange={p.handleParamChange}/>
           )}
         </div>
       </div>
