@@ -16,7 +16,7 @@
   z-index: 50;
   background: #232323;
   border-top: 1px solid #4a4a4a;
-  box-shadow: 0 -6px 24px #0009;
+  box-shadow: 0 -2px 10px #0004;
   padding-top: 6px;
   padding-left: max(12px, env(safe-area-inset-left, 0px));
   padding-right: max(12px, env(safe-area-inset-right, 0px));
@@ -174,7 +174,7 @@
   border: 1px solid #2b2b2b;
   border-top: 1px solid #111;
   border-radius: 0 0 3px 3px;
-  box-shadow: inset 0 -3px 0 #0002;
+  box-shadow: inset 0 -2px 0 #0001;
   padding-bottom: 5px;
   color: #555;
   z-index: 1;
@@ -186,13 +186,13 @@
 
 .piano-key.white.active-user {
   background: linear-gradient(to bottom, #26d3bc 0%, var(--cyan) 90%, #008f7c 100%);
-  box-shadow: inset 0 2px 4px #0004;
+  box-shadow: inset 0 1px 2px #0003;
   color: #062722;
 }
 
 .piano-key.white.active-demo {
   background: linear-gradient(to bottom, #f0da33 0%, var(--yellow) 90%, #a59208 100%);
-  box-shadow: inset 0 2px 4px #0004;
+  box-shadow: inset 0 1px 2px #0003;
   color: #2b2500;
 }
 
@@ -205,7 +205,7 @@
   background: linear-gradient(to bottom, #343434 0%, #1c1c1c 82%, #111111 100%);
   border: 1px solid #080808;
   border-radius: 0 0 3px 3px;
-  box-shadow: inset 0 -3px 0 #000a, 0 2px 4px #0008;
+  box-shadow: inset 0 -2px 0 #0005, 0 1px 2px #0004;
   padding-bottom: 5px;
   color: #a8a8a8;
   z-index: 2;
@@ -217,13 +217,13 @@
 
 .piano-key.black.active-user {
   background: linear-gradient(to bottom, #1ec9b3 0%, #00927e 90%, #006a5c 100%);
-  box-shadow: inset 0 2px 4px #0006;
+  box-shadow: inset 0 1px 2px #0003;
   color: #04201c;
 }
 
 .piano-key.black.active-demo {
   background: linear-gradient(to bottom, #e6cf26 0%, #b5a10a 90%, #807206 100%);
-  box-shadow: inset 0 2px 4px #0006;
+  box-shadow: inset 0 1px 2px #0003;
   color: #252000;
 }
 
