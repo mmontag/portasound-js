@@ -21,6 +21,7 @@ enum ChipId : uint32_t
 
 static constexpr uint32_t PSS480_PARAM_COUNT = 37;
 static constexpr uint32_t DSR2000_PARAM_COUNT = 82;
+static constexpr uint32_t MAX_BANK_VOICES = 100;
 static constexpr uint32_t MAX_VOICES = 12;
 static constexpr uint32_t OPU_VOICES = 12;
 static constexpr uint32_t OPZ_VOICES = 8;
@@ -50,7 +51,7 @@ public:
 	bool is_channel_active(uint32_t ch) const;
 };
 
-// Firmware-equivalent MIDI synthesizer engine for YM3420 (OPU) and YM2414 (OPZ).
+// Firmware-equivalent 16-channel multitimbral MIDI synthesizer engine for YM3420 (OPU) and YM2414 (OPZ).
 class FmSynthEngine
 {
 public:
@@ -61,7 +62,13 @@ public:
 	void setChip(uint32_t chip_id);
 	uint32_t activeChip() const { return m_activeChip; }
 
-	// Direct patch / parameter updates (immediate, no SysEx debounce)
+	// Multitimbral ROM bank & per-channel program assignment
+	// bank_voice_idx < 0 selects the live editor patch (-1).
+	void loadBankVoice(uint32_t chip_id, uint32_t voice_idx, const uint8_t *values, uint32_t count);
+	void programChange(uint8_t midi_ch, int16_t bank_voice_idx, int8_t transpose_semitones);
+	void resetPrograms();
+
+	// Direct live editor patch / parameter updates (immediate, no SysEx debounce)
 	void setPatch(const uint8_t *values, uint32_t count);
 	void setParam(uint32_t param_idx, uint8_t value);
 	void writeRawReg(uint32_t chip_id, uint16_t addr, uint8_t data);
@@ -106,6 +113,8 @@ private:
 		uint8_t midiChannel = 0;
 		uint8_t midiNote = 60;
 		uint8_t velocity = 100;
+		int16_t voiceProgram = -1;  // -1 = live editor patch, 0..99 = ROM bank voice
+		int16_t loadedProgram = -2; // -2 = uninitialized chip registers
 		uint32_t ageTicks = 0;
 		uint32_t releaseTicks = 0;
 		uint16_t dampTicksLeft = 0;
@@ -117,32 +126,45 @@ private:
 
 	struct MidiChannelState
 	{
-		uint8_t volume = 100;      // CC7
-		uint8_t expression = 127;  // CC11
-		uint8_t pan = 64;          // CC10
-		uint8_t modWheel = 0;      // CC1
-		bool sustainPedal = false; // CC64
+		int16_t program = -1;        // -1 = live editor patch, >= 0 = ROM bank index
+		int8_t voiceTranspose = 0;   // Concert-pitch octave compensation (semitones)
+		uint8_t volume = 100;        // CC7
+		uint8_t expression = 127;    // CC11
+		uint8_t pan = 64;            // CC10
+		uint8_t modWheel = 0;        // CC1
+		bool sustainPedal = false;   // CC64
 		bool sostenutoPedal = false; // CC66
-		int16_t pitchBend = 0;     // -8192..+8191
+		int16_t pitchBend = 0;       // -8192..+8191
 		float bendRangeSemitones = 2.0f;
 		uint8_t rpnMsb = 127;
 		uint8_t rpnLsb = 127;
 		bool rpnActive = false;
 
-		// Mono-mode held note stack
+		// Mono-mode held note stack (live editor voice only)
 		uint8_t monoStack[MONO_STACK_SIZE] = {};
 		uint8_t monoVelocities[MONO_STACK_SIZE] = {};
 		uint8_t monoStackLen = 0;
 	};
 
 	uint32_t maxVoices() const { return (m_activeChip == CHIP_OPU) ? OPU_VOICES : OPZ_VOICES; }
-	bool isMonoMode() const { return m_activeChip == CHIP_OPZ && m_dsrParams[3] != 0; }
-	bool isChorusEnabled() const { return m_activeChip == CHIP_OPZ && m_dsrParams[4] != 0; }
+	bool isChannelLivePatch(uint8_t midi_ch) const { return m_midiChannels[midi_ch & 0x0F].program < 0; }
+	bool isMonoModeForChannel(uint8_t midi_ch) const
+	{
+		return m_activeChip == CHIP_OPZ && isChannelLivePatch(midi_ch) && m_dsrParams[3] != 0;
+	}
+	bool isChorusEnabledForChannel(uint8_t midi_ch) const
+	{
+		return m_activeChip == CHIP_OPZ && isChannelLivePatch(midi_ch) && m_dsrParams[4] != 0;
+	}
+
+	const uint8_t *getPssPatch(int16_t program) const;
+	const uint8_t *getDsrPatch(int16_t program) const;
 
 	void initDefaultPatches();
 	void resetMidiChannels();
 	void resetVoices();
 	void applyFullPatchToChip();
+	void applySlotPatchRegs(uint32_t slot_idx, int16_t program);
 
 	// Voice management
 	int allocateVoiceSlot(uint8_t midi_ch, uint8_t note, int exclude_slot);
@@ -163,26 +185,26 @@ private:
 	void writeEffectiveLfoDepth();
 
 	// Chip register helpers
-	void encodeMidiPitch(uint8_t midi_note, float bend_semitones, float detune_cents,
+	void encodeMidiPitch(uint8_t midi_note, int8_t transpose_semitones, float bend_semitones, float detune_cents,
 	                     uint8_t &out_kc, uint8_t &out_kf) const;
-	uint8_t opzCarrierMask() const;
+	uint8_t opzCarrierMaskForPatch(const uint8_t *patch) const;
 	uint8_t computeChannelVolumeAtten(uint8_t midi_ch) const;
-	uint8_t computeOpuTotalLevel(uint32_t op_idx, uint8_t midi_ch, uint8_t note, uint8_t velocity) const;
-	uint8_t computeOpzTotalLevel(uint32_t op_idx, uint8_t midi_ch, uint8_t note, uint8_t velocity) const;
+	uint8_t computeOpuTotalLevel(const uint8_t *patch, uint32_t op_idx, uint8_t midi_ch, uint8_t note, uint8_t velocity) const;
+	uint8_t computeOpzTotalLevel(const uint8_t *patch, uint32_t op_idx, uint8_t midi_ch, uint8_t note, uint8_t velocity) const;
 
 	// OPU (YM3420) register writers
 	void opuWriteGlobalRegs();
-	void opuWriteChannelPatchRegs(uint32_t ch);
-	void opuWriteOpPatchRegs(uint32_t ch, uint32_t op_idx);
-	void opuWriteOpReleaseReg(uint32_t ch, uint32_t op_idx, bool use_sustain_rr, bool force_damp);
-	void opuSetKeyState(uint32_t ch, bool key_on);
+	void opuWriteChannelPatchRegs(uint32_t ch, const uint8_t *patch);
+	void opuWriteOpPatchRegs(uint32_t ch, uint32_t op_idx, const uint8_t *patch);
+	void opuWriteOpReleaseReg(uint32_t ch, uint32_t op_idx, const uint8_t *patch, bool use_sustain_rr, bool force_damp);
+	void opuSetKeyState(uint32_t ch, const uint8_t *patch, bool key_on);
 
 	// OPZ (YM2414) register writers
 	void opzWriteGlobalRegs();
-	void opzWriteChannelPatchRegs(uint32_t ch);
-	void opzWriteOpPatchRegs(uint32_t ch, uint32_t op_idx);
-	void opzWriteOpWaveAndRelease(uint32_t ch, uint32_t op_idx, bool force_damp);
-	void opzSetKeyState(uint32_t ch, bool key_on);
+	void opzWriteChannelPatchRegs(uint32_t ch, const uint8_t *patch);
+	void opzWriteOpPatchRegs(uint32_t ch, uint32_t op_idx, const uint8_t *patch);
+	void opzWriteOpWaveAndRelease(uint32_t ch, uint32_t op_idx, const uint8_t *patch, bool force_damp);
+	void opzSetKeyState(uint32_t ch, const uint8_t *patch, bool key_on);
 
 	// Resampler step
 	void stepChipSample(float &out_l, float &out_r);
@@ -194,8 +216,16 @@ private:
 	uint32_t m_activeChip;
 	uint32_t m_hostSampleRate;
 
+	// Live editor patches
 	std::array<uint8_t, PSS480_PARAM_COUNT> m_pssParams;
 	std::array<uint8_t, DSR2000_PARAM_COUNT> m_dsrParams;
+
+	// Multitimbral Factory ROM banks (persist across reset/setChip like hardware ROM)
+	std::array<std::array<uint8_t, PSS480_PARAM_COUNT>, MAX_BANK_VOICES> m_opuBank;
+	std::array<std::array<uint8_t, DSR2000_PARAM_COUNT>, MAX_BANK_VOICES> m_opzBank;
+	std::array<bool, MAX_BANK_VOICES> m_opuBankLoaded;
+	std::array<bool, MAX_BANK_VOICES> m_opzBankLoaded;
+
 	std::array<MidiChannelState, NUM_MIDI_CHANNELS> m_midiChannels;
 	std::array<VoiceSlot, MAX_VOICES> m_voices;
 	std::array<float, MAX_VOICES> m_panLeft;

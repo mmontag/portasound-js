@@ -27,6 +27,24 @@ void synth_set_chip(uint32_t chip_id)
 	g_engine.setChip(chip_id);
 }
 
+void synth_load_bank_voice(uint32_t chip_id, uint32_t voice_idx, const uint8_t *values, uint32_t count)
+{
+	g_engine.loadBankVoice(chip_id, voice_idx, values, count);
+}
+
+void synth_program_change(uint32_t midi_ch, int32_t bank_voice_idx, int32_t transpose_semitones)
+{
+	g_engine.programChange(
+		static_cast<uint8_t>(midi_ch),
+		static_cast<int16_t>(bank_voice_idx),
+		static_cast<int8_t>(transpose_semitones));
+}
+
+void synth_reset_programs()
+{
+	g_engine.resetPrograms();
+}
+
 void synth_set_patch(const uint8_t *values, uint32_t count)
 {
 	g_engine.setPatch(values, count);

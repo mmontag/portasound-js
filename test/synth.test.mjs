@@ -5,6 +5,8 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import createYmfmSynth from '../src/synth/ymfm-synth.js';
 import { parseSysexFile, paramsPss480, paramsDsr2000 } from '../src/portasound.js';
+import { DSR2000_FACTORY_PRESETS } from '../src/dsr2000Presets.js';
+import { PSS480_FACTORY_PRESETS } from '../src/pss480Presets.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const repoRoot = path.resolve(__dirname, '..');
@@ -40,6 +42,16 @@ function loadPatch(mod, values) {
   try {
     mod.HEAPU8.set(values, ptr);
     mod._synth_set_patch(ptr, values.length);
+  } finally {
+    mod._free(ptr);
+  }
+}
+
+function loadBankVoice(mod, chipId, voiceIdx, values) {
+  const ptr = mod._malloc(values.length);
+  try {
+    mod.HEAPU8.set(values, ptr);
+    mod._synth_load_bank_voice(chipId, voiceIdx, ptr, values.length);
   } finally {
     mod._free(ptr);
   }
@@ -207,5 +219,46 @@ describe('Built-in ymfm WASM Synth (OPU YM3420 & OPZ YM2414)', () => {
       }
     }
     assert.ok(audibleVoices >= 8, `Expected >= 8/10 real DSR-2000 voices audible, got ${audibleVoices}`);
+  });
+
+  it('plays independent multitimbral ROM voices across MIDI channels with octave transpose and isolated live ch15', async () => {
+    const mod = await createTestSynth(48000);
+    // Load DSR-2000 ROM voices into OPZ bank and PSS-780 ROM voices into OPU bank
+    loadBankVoice(mod, 1, 0, DSR2000_FACTORY_PRESETS[0].values);   // 00 Bright E. Piano (M1)
+    loadBankVoice(mod, 1, 4, DSR2000_FACTORY_PRESETS[4].values);   // 04 Elec Bass (M1)
+    loadBankVoice(mod, 1, 36, DSR2000_FACTORY_PRESETS[36].values); // 36 Synth Flute (M2 -> needs -12 transpose)
+    loadBankVoice(mod, 0, 0, PSS480_FACTORY_PRESETS[0].values);    // 00 Piano 1
+    loadBankVoice(mod, 0, 63, PSS480_FACTORY_PRESETS[63].values);  // 63 Wood Bass 1
+
+    // OPZ multitimbral check: Flute (ch 0, -12 transpose), Bass (ch 1), Live editor patch (ch 15 = -1)
+    mod._synth_set_chip(1);
+    mod._synth_program_change(0, 36, -12);
+    mod._synth_program_change(1, 4, 0);
+    mod._synth_program_change(15, -1, 0);
+
+    // Note on ch 0 (ROM voice 36 has Chorus=1 in patch, but ROM voices stay single-slot for full polyphony!)
+    mod._synth_note_on(0, 69, 110);
+    mod._synth_note_on(1, 45, 110);
+    mod._synth_note_on(15, 60, 110);
+    assert.equal(mod._synth_get_active_voices(), 3);
+
+    // Tweaking live editor patch must not silence or break ROM channels
+    mod._synth_set_param(14, 0); // Mute live op 0
+    const mix = renderStereo(mod, 4800);
+    assert.ok(rms(mix.left, 480) > 0.02, 'ROM voices on ch 0/1 should remain audible when live patch muted');
+
+    // OPU multitimbral check
+    mod._synth_set_chip(0);
+    mod._synth_program_change(0, 0, 0);
+    mod._synth_program_change(1, 63, 0);
+    mod._synth_note_on(0, 64, 110);
+    mod._synth_note_on(1, 40, 110);
+    assert.equal(mod._synth_get_active_voices(), 2);
+    const opuMix = renderStereo(mod, 4800);
+    assert.ok(rms(opuMix.left, 480) > 0.05, 'OPU multitimbral ROM voices should produce audible mix');
+
+    mod._synth_reset_programs();
+    mod._synth_panic();
+    assert.equal(mod._synth_get_active_voices(), 0);
   });
 });
