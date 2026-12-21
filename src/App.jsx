@@ -7,6 +7,9 @@ import {
   LAYOUT_LIST,
   getLayout,
   getDefaultValues,
+  getFactoryPresets,
+  findFactoryPreset,
+  isFactoryPresetId,
   isPresetDirty,
   loadStore,
   saveStore,
@@ -47,9 +50,14 @@ class App extends React.Component {
     const { store, migratedCount, error } = loadStore();
     const layoutKey = store.activeLayout;
     const activePresetId = store.activePresetByLayout[layoutKey] || INIT_PRESET_ID;
-    const savedPreset =
-      (store.presets[layoutKey] || []).find((p) => p.id === activePresetId) || null;
-    const initialValues = savedPreset ? savedPreset.values.slice() : getDefaultValues(layoutKey);
+    const activeFactory = findFactoryPreset(layoutKey, activePresetId);
+    const savedPreset = activeFactory
+      ? null
+      : (store.presets[layoutKey] || []).find((p) => p.id === activePresetId) || null;
+    const initialPreset = activeFactory || savedPreset;
+    const initialValues = initialPreset
+      ? initialPreset.values.slice()
+      : getDefaultValues(layoutKey);
 
     this.builtinSynth = new BuiltinSynth();
     this.builtinSynth.setLayout(layoutKey, initialValues);
@@ -143,16 +151,21 @@ class App extends React.Component {
 
   getSavedPreset = (state = this.state) => {
     const activeId = this.getActivePresetId(state);
-    if (activeId === INIT_PRESET_ID) return null;
+    if (isFactoryPresetId(state.layoutKey, activeId)) return null;
     const list = state.presetsByLayout[state.layoutKey] || [];
     return list.find((p) => p.id === activeId) || null;
   };
 
+  getActivePreset = (state = this.state) => {
+    const activeId = this.getActivePresetId(state);
+    return findFactoryPreset(state.layoutKey, activeId) || this.getSavedPreset(state);
+  };
+
   isDirty = (state = this.state) => {
-    const saved = this.getSavedPreset(state);
-    const baseName = saved ? saved.name : INIT_PRESET_NAME;
+    const active = this.getActivePreset(state);
+    const baseName = active ? active.name : INIT_PRESET_NAME;
     return isPresetDirty(
-      saved,
+      active,
       baseName,
       state.workingValues,
       getDefaultValues(state.layoutKey)
@@ -205,8 +218,8 @@ class App extends React.Component {
       return;
     }
 
-    const saved = this.getSavedPreset();
-    const label = saved ? saved.name : INIT_PRESET_NAME;
+    const active = this.getActivePreset();
+    const label = active ? active.name : INIT_PRESET_NAME;
     this.setState({
       confirmDialog: {
         title: 'Unsaved Changes',
@@ -272,7 +285,12 @@ class App extends React.Component {
 
   handleSavePreset = () => {
     const saved = this.getSavedPreset();
-    const defaultName = saved ? saved.name : 'Custom';
+    const active = this.getActivePreset();
+    const defaultName = saved
+      ? saved.name
+      : active && active.id !== INIT_PRESET_ID
+      ? active.name
+      : 'Custom';
 
     this.setState({
       confirmDialog: {
@@ -300,9 +318,9 @@ class App extends React.Component {
   handleRevertPreset = () => {
     if (!this.isDirty()) return;
     const { layoutKey } = this.state;
-    const saved = this.getSavedPreset();
-    const nextName = saved ? saved.name : INIT_PRESET_NAME;
-    const nextValues = saved ? saved.values.slice() : getDefaultValues(layoutKey);
+    const active = this.getActivePreset();
+    const nextName = active ? active.name : INIT_PRESET_NAME;
+    const nextValues = active ? active.values.slice() : getDefaultValues(layoutKey);
 
     this.setState({
       workingValues: nextValues,
@@ -364,8 +382,9 @@ class App extends React.Component {
 
     this.guardUnsavedChanges(() => {
       const { layoutKey, presetsByLayout, activePresetByLayout } = this.state;
+      const factoryTarget = findFactoryPreset(layoutKey, nextPresetId);
       const list = presetsByLayout[layoutKey] || [];
-      const target = list.find((p) => p.id === nextPresetId) || null;
+      const target = factoryTarget || list.find((p) => p.id === nextPresetId) || null;
       const resolvedId = target ? target.id : INIT_PRESET_ID;
       const nextName = target ? target.name : INIT_PRESET_NAME;
       const nextValues = target ? target.values.slice() : getDefaultValues(layoutKey);
@@ -394,7 +413,10 @@ class App extends React.Component {
       const { presetsByLayout, activePresetByLayout } = this.state;
       const nextList = presetsByLayout[nextLayoutKey] || [];
       const storedPresetId = activePresetByLayout[nextLayoutKey] || INIT_PRESET_ID;
-      const target = nextList.find((p) => p.id === storedPresetId) || null;
+      const target =
+        findFactoryPreset(nextLayoutKey, storedPresetId) ||
+        nextList.find((p) => p.id === storedPresetId) ||
+        null;
       const resolvedId = target ? target.id : INIT_PRESET_ID;
       const nextValues = target ? target.values.slice() : getDefaultValues(nextLayoutKey);
       const nextActiveByLayout = { ...activePresetByLayout, [nextLayoutKey]: resolvedId };
@@ -417,10 +439,10 @@ class App extends React.Component {
 
   handleExportSysex = () => {
     const { layoutKey, workingValues } = this.state;
-    const saved = this.getSavedPreset();
+    const active = this.getActivePreset();
     const layout = getLayout(layoutKey);
     const bytes = Uint8Array.from(layout.buildSysex(workingValues));
-    const filename = toSysexFilename(saved ? saved.name : INIT_PRESET_NAME);
+    const filename = toSysexFilename(active ? active.name : INIT_PRESET_NAME);
     const blob = new Blob([bytes], { type: 'application/octet-stream' });
     const url = URL.createObjectURL(blob);
 
@@ -761,10 +783,11 @@ class App extends React.Component {
 
     const layout = getLayout(layoutKey);
     const params = layout.params;
+    const factoryPresets = getFactoryPresets(layoutKey);
     const userPresets = presetsByLayout[layoutKey] || [];
     const activePresetId = this.getActivePresetId();
     const dirty = this.isDirty();
-    const isFactoryInit = activePresetId === INIT_PRESET_ID;
+    const isActiveFactory = isFactoryPresetId(layoutKey, activePresetId);
     const LayoutComponent = LAYOUT_COMPONENTS[layoutKey];
     const chipInfo = getChipInfoForLayout(layoutKey);
     const isBuiltin = this.isBuiltinSynthActive();
@@ -813,10 +836,12 @@ class App extends React.Component {
               <label htmlFor="preset">Preset Memory:{' '}</label>
               <select id="preset" value={activePresetId} onChange={this.handlePresetChange}>
                 <optgroup label="Factory">
-                  <option value={INIT_PRESET_ID}>
-                    {INIT_PRESET_NAME}
-                    {isFactoryInit && dirty ? ' *' : ''}
-                  </option>
+                  {factoryPresets.map((preset) => (
+                    <option key={preset.id} value={preset.id}>
+                      {preset.name}
+                      {preset.id === activePresetId && dirty ? ' *' : ''}
+                    </option>
+                  ))}
                 </optgroup>
                 {userPresets.length > 0 && (
                   <optgroup label="User Presets">
@@ -847,7 +872,7 @@ class App extends React.Component {
                 type="button"
                 className="box-button"
                 onClick={this.handleDeletePreset}
-                disabled={isFactoryInit}
+                disabled={isActiveFactory}
               >
                 Delete
               </button>

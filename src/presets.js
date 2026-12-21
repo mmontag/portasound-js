@@ -12,6 +12,7 @@ import {
   paramsDsr2000,
   paramsTestBench,
 } from './portasound.js';
+import { DSR2000_FACTORY_PRESETS } from './dsr2000Presets.js';
 
 export const STORE_KEY = 'portasound_presets_v2';
 export const STORE_VERSION = 2;
@@ -57,6 +58,40 @@ export function getLayout(layoutKey) {
 
 export function getDefaultValues(layoutKey) {
   return getLayout(layoutKey).params.map((p) => p.value);
+}
+
+const FACTORY_PRESETS_BY_LAYOUT = {
+  dsr2000: DSR2000_FACTORY_PRESETS.map((p) => ({ ...p, isFactory: true })),
+};
+
+export function getFactoryPresets(layoutKey) {
+  const initPreset = {
+    id: INIT_PRESET_ID,
+    name: INIT_PRESET_NAME,
+    values: getDefaultValues(layoutKey),
+    isFactory: true,
+  };
+  const extras = FACTORY_PRESETS_BY_LAYOUT[layoutKey] || [];
+  return [initPreset, ...extras];
+}
+
+export function findFactoryPreset(layoutKey, presetId) {
+  if (!presetId) return null;
+  if (presetId === INIT_PRESET_ID) {
+    return {
+      id: INIT_PRESET_ID,
+      name: INIT_PRESET_NAME,
+      values: getDefaultValues(layoutKey),
+      isFactory: true,
+    };
+  }
+  const extras = FACTORY_PRESETS_BY_LAYOUT[layoutKey];
+  if (!extras) return null;
+  return extras.find((p) => p.id === presetId) || null;
+}
+
+export function isFactoryPresetId(layoutKey, presetId) {
+  return Boolean(findFactoryPreset(layoutKey, presetId));
 }
 
 export function sanitizeValues(values, params) {
@@ -203,7 +238,10 @@ function normalizeStore(raw) {
         const sanitized = sanitizeValues(item.values, layout.params);
         if (!sanitized) continue;
         const id =
-          typeof item.id === 'string' && item.id && item.id !== INIT_PRESET_ID && !seenIds.has(item.id)
+          typeof item.id === 'string' &&
+          item.id &&
+          !isFactoryPresetId(layout.key, item.id) &&
+          !seenIds.has(item.id)
             ? item.id
             : createPresetId();
         seenIds.add(id);
@@ -221,7 +259,7 @@ function normalizeStore(raw) {
     const storedActive = raw.activePresetByLayout?.[layout.key];
     if (
       typeof storedActive === 'string' &&
-      (storedActive === INIT_PRESET_ID ||
+      (isFactoryPresetId(layout.key, storedActive) ||
         store.presets[layout.key].some((p) => p.id === storedActive))
     ) {
       store.activePresetByLayout[layout.key] = storedActive;

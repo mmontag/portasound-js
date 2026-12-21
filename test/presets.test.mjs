@@ -1,11 +1,18 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { parseSysexFile } from '../src/portasound.js';
 import {
   INIT_PRESET_ID,
   INIT_PRESET_NAME,
   STORE_KEY,
   LEGACY_LAYOUT_KEY,
   getDefaultValues,
+  getFactoryPresets,
+  findFactoryPreset,
+  isFactoryPresetId,
   isPresetDirty,
   loadStore,
   saveStore,
@@ -15,6 +22,9 @@ import {
   importSysexVoices,
   toSysexFilename,
 } from '../src/presets.js';
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const repoRoot = path.resolve(__dirname, '..');
 
 function createMemoryStorage(initial = {}) {
   const map = new Map(Object.entries(initial));
@@ -184,5 +194,43 @@ describe('Preset CRUD and derived dirty state', () => {
     assert.equal(toSysexFilename('Warm Brass!'), 'warm-brass.syx');
     assert.equal(toSysexFilename('   '), 'preset.syx');
     assert.equal(toSysexFilename('DX_Bell 2'), 'dx_bell-2.syx');
+  });
+
+  it('exposes all 40 DSR-2000 factory voices matching DSR2000_voice_dump.syx and persists selection', () => {
+    const factoryList = getFactoryPresets('dsr2000');
+    assert.equal(factoryList.length, 41); // Init + 40 voices (00..39)
+    assert.equal(factoryList[0].id, INIT_PRESET_ID);
+    assert.equal(factoryList[1].id, 'factory:dsr2000:00');
+    assert.equal(factoryList[1].name, '00 Bright E. Piano');
+    assert.equal(factoryList[40].id, 'factory:dsr2000:39');
+    assert.equal(factoryList[40].name, '39 Inharmony');
+
+    const dump = parseSysexFile(
+      fs.readFileSync(path.join(repoRoot, 'resources', 'DSR2000_voice_dump.syx'))
+    );
+    assert.equal(dump.voices.length, 40);
+    for (let i = 0; i < 40; i++) {
+      assert.deepEqual(factoryList[i + 1].values, dump.voices[i].values);
+    }
+
+    assert.equal(isFactoryPresetId('dsr2000', 'factory:dsr2000:11'), true);
+    assert.equal(isFactoryPresetId('pss480', 'factory:dsr2000:11'), false);
+
+    // Persisting and reloading an active factory preset ID preserves selection
+    const storage = createMemoryStorage();
+    const { store } = loadStore(storage);
+    store.activeLayout = 'dsr2000';
+    store.activePresetByLayout.dsr2000 = 'factory:dsr2000:11';
+    saveStore(store, storage);
+
+    const reloaded = loadStore(storage);
+    assert.equal(reloaded.store.activePresetByLayout.dsr2000, 'factory:dsr2000:11');
+
+    // Saving from a factory preset creates a new User Preset rather than modifying the factory bank
+    const vib = findFactoryPreset('dsr2000', 'factory:dsr2000:11');
+    const saved = savePreset([], vib.id, vib.name, vib.values);
+    assert.equal(saved.created, true);
+    assert.equal(saved.savedPreset.name, '11 Vibraphone');
+    assert.notEqual(saved.savedPreset.id, vib.id);
   });
 });
