@@ -14,11 +14,16 @@
 }
 
 
+html {
+  scroll-padding-bottom: calc(var(--keyboard-height, 160px) + 16px);
+}
+
 body {
   font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
   color: var(--text);
   background: var(--bg);
   margin: 24px;
+  padding-bottom: calc(var(--keyboard-height, 160px) + 16px);
 }
 
 img {

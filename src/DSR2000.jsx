@@ -54,9 +54,10 @@ export function DSR2000(p) {
         <div className="button-column">
           <div className="button-container">
             <label htmlFor="demo" className="label">
+              <span className={`button-lamp ${p.demoPlaying ? 'on' : 'off'}`} aria-hidden="true" />
               Demonstration Start/Stop
             </label>
-            <button id="demo" className="yellow" onClick={p.toggleDemo}/>
+            <button id="demo" className="yellow" onClick={p.toggleDemo} aria-pressed={Boolean(p.demoPlaying)} />
           </div>
         </div>
       </div>
