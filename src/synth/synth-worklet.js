@@ -77,6 +77,21 @@ class YmfmSynthProcessor extends AudioWorkletProcessor {
       case 'setChip':
         mod._synth_set_chip(msg.chipId | 0);
         break;
+      case 'loadBankVoice': {
+        const values = msg.values;
+        if (values && values.length > 0) {
+          this.ensurePatchBuffer(values.length);
+          mod.HEAPU8.set(values, this.patchPtr);
+          mod._synth_load_bank_voice(msg.chipId | 0, msg.voiceIdx | 0, this.patchPtr, values.length);
+        }
+        break;
+      }
+      case 'programChange':
+        mod._synth_program_change(msg.channel & 0x0f, msg.voiceIndex | 0, msg.transpose | 0);
+        break;
+      case 'resetPrograms':
+        mod._synth_reset_programs();
+        break;
       case 'setPatch': {
         const values = msg.values;
         if (values && values.length > 0) {

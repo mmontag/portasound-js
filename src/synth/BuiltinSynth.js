@@ -1,9 +1,13 @@
 import { paramsDsr2000 } from '../portasound.js';
+import { DSR2000_FACTORY_PRESETS } from '../dsr2000Presets.js';
+import { PSS480_FACTORY_PRESETS } from '../pss480Presets.js';
+import { mapGmProgramForChip } from './gmVoiceMap.js';
 import workletUrl from './synth-worklet.js?worker&url';
 
 export const BUILTIN_SYNTH_ID = '__builtin_synth__';
 export const CHIP_OPU = 0;
 export const CHIP_OPZ = 1;
+export const LIVE_USER_CHANNEL = 15;
 
 export function getChipInfoForLayout(layoutKey) {
   if (layoutKey === 'pss480') {
@@ -58,6 +62,8 @@ export class BuiltinSynth {
     this.layoutKey = 'pss480';
     this.currentValues = null;
     this.pendingQueue = [];
+    this.multitimbral = false;
+    this.channelGmPrograms = new Int16Array(16).fill(-1);
   }
 
   postOrQueue(msg) {
@@ -65,6 +71,25 @@ export class BuiltinSynth {
       this.workletNode.port.postMessage(msg);
     } else {
       this.pendingQueue.push(msg);
+    }
+  }
+
+  uploadFactoryRomBanks(node) {
+    for (let i = 0; i < PSS480_FACTORY_PRESETS.length; i++) {
+      node.port.postMessage({
+        type: 'loadBankVoice',
+        chipId: CHIP_OPU,
+        voiceIdx: i,
+        values: Uint8Array.from(PSS480_FACTORY_PRESETS[i].values),
+      });
+    }
+    for (let i = 0; i < DSR2000_FACTORY_PRESETS.length; i++) {
+      node.port.postMessage({
+        type: 'loadBankVoice',
+        chipId: CHIP_OPZ,
+        voiceIdx: i,
+        values: Uint8Array.from(DSR2000_FACTORY_PRESETS[i].values),
+      });
     }
   }
 
@@ -129,13 +154,17 @@ export class BuiltinSynth {
 
       node.port.postMessage({ type: 'init', wasmBinary }, [wasmBinary]);
 
-      // Push current chip & patch immediately so the first note uses the right sound
+      // Load both keyboards' factory ROM voice banks into WASM once
+      this.uploadFactoryRomBanks(node);
+
+      // Push current chip & live patch immediately so the first note uses the right sound
       const { chipId } = getChipInfoForLayout(this.layoutKey);
       node.port.postMessage({ type: 'setChip', chipId });
       if (this.currentValues) {
         const patch = resolvePatchValues(this.layoutKey, this.currentValues);
         node.port.postMessage({ type: 'setPatch', values: patch });
       }
+      this.syncActiveChannelPrograms(node, chipId);
 
       while (this.pendingQueue.length > 0) {
         node.port.postMessage(this.pendingQueue.shift());
@@ -154,6 +183,58 @@ export class BuiltinSynth {
     return this.initPromise;
   }
 
+  syncActiveChannelPrograms(node, chipId) {
+    if (!node) return;
+    if (!this.multitimbral) {
+      node.port.postMessage({ type: 'resetPrograms' });
+      return;
+    }
+    for (let ch = 0; ch < 16; ch++) {
+      if (ch === LIVE_USER_CHANNEL) {
+        node.port.postMessage({ type: 'programChange', channel: ch, voiceIndex: -1, transpose: 0 });
+        continue;
+      }
+      const gm = this.channelGmPrograms[ch];
+      if (gm >= 0) {
+        const { voiceIndex, transpose } = mapGmProgramForChip(chipId, gm);
+        node.port.postMessage({ type: 'programChange', channel: ch, voiceIndex, transpose });
+      }
+    }
+  }
+
+  setMultitimbral(enabled) {
+    this.multitimbral = Boolean(enabled);
+    if (!this.multitimbral) {
+      this.resetPrograms();
+    } else {
+      // Reserve channel 15 for live user keyboard playing over multitimbral demos
+      this.channelGmPrograms[LIVE_USER_CHANNEL] = -1;
+      this.postOrQueue({
+        type: 'programChange',
+        channel: LIVE_USER_CHANNEL,
+        voiceIndex: -1,
+        transpose: 0,
+      });
+    }
+  }
+
+  resetPrograms() {
+    this.channelGmPrograms.fill(-1);
+    if (this.workletNode) {
+      this.workletNode.port.postMessage({ type: 'resetPrograms' });
+    }
+  }
+
+  programChange(channel, gmProgram) {
+    const ch = channel & 0x0f;
+    if (!this.multitimbral || ch === LIVE_USER_CHANNEL) return;
+    const gm = gmProgram & 0x7f;
+    this.channelGmPrograms[ch] = gm;
+    const { chipId } = getChipInfoForLayout(this.layoutKey);
+    const { voiceIndex, transpose } = mapGmProgramForChip(chipId, gm);
+    this.postOrQueue({ type: 'programChange', channel: ch, voiceIndex, transpose });
+  }
+
   setLayout(layoutKey, values) {
     this.layoutKey = layoutKey;
     this.currentValues = values ? values.slice() : null;
@@ -164,6 +245,10 @@ export class BuiltinSynth {
     if (values) {
       const patch = resolvePatchValues(layoutKey, values);
       this.workletNode.port.postMessage({ type: 'setPatch', values: patch });
+    }
+    // Re-map active multitimbral channels cleanly to the newly selected keyboard's ROM bank
+    if (this.multitimbral) {
+      this.syncActiveChannelPrograms(this.workletNode, chipId);
     }
   }
 
@@ -201,22 +286,22 @@ export class BuiltinSynth {
     this.workletNode.port.postMessage({ type: 'writeReg', chipId, addr, data });
   }
 
-  noteOn(note, velocity = 100, channel = 0) {
+  noteOn(note, velocity = 100, channel = LIVE_USER_CHANNEL) {
     this.ensureStarted().catch(() => {});
     this.postOrQueue({ type: 'noteOn', channel, note, velocity });
   }
 
-  noteOff(note, channel = 0) {
+  noteOff(note, channel = LIVE_USER_CHANNEL) {
     if (!this.workletNode && this.pendingQueue.length === 0) return;
     this.postOrQueue({ type: 'noteOff', channel, note });
   }
 
-  controlChange(cc, value, channel = 0) {
+  controlChange(cc, value, channel = LIVE_USER_CHANNEL) {
     if (!this.workletNode && cc !== 64 && cc !== 66) return;
     this.postOrQueue({ type: 'cc', channel, cc, value });
   }
 
-  pitchBend(lsb, msb, channel = 0) {
+  pitchBend(lsb, msb, channel = LIVE_USER_CHANNEL) {
     if (!this.workletNode) return;
     this.postOrQueue({ type: 'pitchBend', channel, lsb, msb });
   }
@@ -263,6 +348,9 @@ export class BuiltinSynth {
         break;
       case 0xb0: // Control Change
         this.controlChange(d1, d2, channel);
+        break;
+      case 0xc0: // Program Change
+        this.programChange(channel, d1);
         break;
       case 0xe0: // Pitch Bend
         this.pitchBend(d1, d2, channel);

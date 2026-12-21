@@ -3,26 +3,37 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { midiEventToBytes, parseMidiArrayBuffer, DemoMidiPlayer } from '../src/synth/DemoMidiPlayer.js';
+import {
+  midiEventToBytes,
+  parseMidiArrayBuffer,
+  findLeadingSilenceMs,
+  detectMultitimbral,
+  DemoMidiPlayer,
+} from '../src/synth/DemoMidiPlayer.js';
+import { DEMO_SONGS } from '../src/synth/demoSongs.js';
+import { mapGmToDsr2000Voice, mapGmToPss480Voice } from '../src/synth/gmVoiceMap.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const repoRoot = path.resolve(__dirname, '..');
 
-describe('DemoMidiPlayer & MIDI event translation', () => {
-  it('preserves real velocity (param2) and filters drum channel 10 and program changes in single-timbre mode', () => {
+describe('DemoMidiPlayer, silence trimming & GM voice mapping', () => {
+  it('preserves real velocity (param2) and filters drum channel 10 and program changes cleanly', () => {
     const noteOn = { subtype: 0x9, channel: 0, param1: 60, param2: 96 };
     assert.deepEqual(midiEventToBytes(noteOn, { singleTimbre: true }), [0x90, 60, 96]);
 
     const drumNote = { subtype: 0x9, channel: 9, param1: 36, param2: 120 };
     assert.equal(midiEventToBytes(drumNote, { singleTimbre: true }), null);
+    assert.equal(midiEventToBytes(drumNote, { filterDrums: true, allowProgramChange: true }), null);
     assert.deepEqual(midiEventToBytes(drumNote, { singleTimbre: false }), [0x99, 36, 120]);
 
     const progChange = { subtype: 0xc, channel: 1, param1: 42 };
     assert.equal(midiEventToBytes(progChange, { singleTimbre: true }), null);
+    assert.deepEqual(midiEventToBytes(progChange, { filterDrums: true, allowProgramChange: true }), [0xc1, 42]);
     assert.deepEqual(midiEventToBytes(progChange, { singleTimbre: false }), [0xc1, 42]);
 
     const bankSelect = { subtype: 0xb, channel: 0, param1: 0, param2: 1 };
     assert.equal(midiEventToBytes(bankSelect, { singleTimbre: true }), null);
+    assert.equal(midiEventToBytes(bankSelect, { filterDrums: true, allowProgramChange: true }), null);
 
     const volumeCc = { subtype: 0xb, channel: 2, param1: 7, param2: 100 };
     assert.deepEqual(midiEventToBytes(volumeCc, { singleTimbre: true }), [0xb2, 7, 100]);
@@ -31,16 +42,71 @@ describe('DemoMidiPlayer & MIDI event translation', () => {
     assert.deepEqual(midiEventToBytes(pitchBend, { singleTimbre: true }), [0xe3, 0, 64]);
   });
 
-  it('parses public/midi/polkadot.mid cleanly with valid melodic note events', () => {
-    const buf = fs.readFileSync(path.join(repoRoot, 'public', 'midi', 'polkadot.mid'));
-    const ab = buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength);
-    const events = parseMidiArrayBuffer(ab);
-    assert.ok(events.length > 500, `Expected >500 events in polkadot.mid, got ${events.length}`);
+  it('trims leading silence while firing pre-note Program Change and CC setup events immediately at t=0', () => {
+    const events = [
+      { playTime: 0, subtype: 0xc, channel: 0, param1: 66 },     // Tenor Sax PC
+      { playTime: 100, subtype: 0xb, channel: 0, param1: 7, param2: 110 }, // CC7 Volume
+      { playTime: 500, subtype: 0x9, channel: 9, param1: 37, param2: 90 }, // Drum count-in
+      { playTime: 4000, subtype: 0x9, channel: 0, param1: 64, param2: 95 }, // First melodic note
+      { playTime: 9000, subtype: 0x8, channel: 0, param1: 64, param2: 0 },
+    ];
 
-    const melodicNotes = events
-      .map((e) => midiEventToBytes(e, { singleTimbre: true }))
-      .filter((b) => b && (b[0] & 0xf0) === 0x90 && b[2] > 0);
-    assert.ok(melodicNotes.length > 400);
+    assert.equal(findLeadingSilenceMs(events, { filterDrums: true }), 4000);
+    assert.equal(findLeadingSilenceMs(events, { filterDrums: false }), 500);
+
+    const sent = [];
+    const player = new DemoMidiPlayer();
+    player.setTarget({ send: (b) => sent.push(b) }, { filterDrums: true, allowProgramChange: true });
+    player.events = events;
+
+    assert.equal(player.play(), true);
+    // Setup PC, CC7, AND the first melodic note (originally at 4000 ms) all fire immediately at t = 0
+    assert.deepEqual(sent, [
+      [0xc0, 66],
+      [0xb0, 7, 110],
+      [0x90, 64, 95],
+    ]);
+    player.stop();
+  });
+
+  it('parses all 6 curated demo MIDI files cleanly and classifies multitimbral vs solo accurately', () => {
+    assert.equal(DEMO_SONGS.length, 6);
+    for (const song of DEMO_SONGS) {
+      const filePath = path.join(repoRoot, 'public', song.url.replace(/^\//, ''));
+      const buf = fs.readFileSync(filePath);
+      const ab = buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength);
+      const events = parseMidiArrayBuffer(ab);
+      assert.ok(events.length > 200, `${song.id} should have >200 MIDI events`);
+
+      const drumNotes = events.filter((e) => e.subtype === 0x9 && e.param2 > 0 && e.channel === 9);
+      assert.equal(drumNotes.length, 0, `${song.id} should have 0 drum notes`);
+
+      const isMulti = detectMultitimbral(events);
+      assert.equal(
+        isMulti,
+        song.mode === 'multitimbral',
+        `${song.id} expected mode=${song.mode}, detectMultitimbral=${isMulti}`
+      );
+    }
+
+    // polkadot.mid has ~3.16s leading silence that findLeadingSilenceMs detects for trimming
+    const polkaBuf = fs.readFileSync(path.join(repoRoot, 'public', 'midi', 'polkadot.mid'));
+    const polkaEvents = parseMidiArrayBuffer(
+      polkaBuf.buffer.slice(polkaBuf.byteOffset, polkaBuf.byteOffset + polkaBuf.byteLength)
+    );
+    assert.ok(findLeadingSilenceMs(polkaEvents, { filterDrums: true }) > 3000);
+  });
+
+  it('maps all 128 General MIDI programs to valid DSR-2000 (0..39) and PSS-480 (0..99) ROM voices', () => {
+    for (let gm = 0; gm < 128; gm++) {
+      const dsr = mapGmToDsr2000Voice(gm);
+      assert.ok(dsr.voiceIndex >= 0 && dsr.voiceIndex < 40, `GM ${gm} -> invalid DSR voice ${dsr.voiceIndex}`);
+      assert.ok(dsr.transpose >= -24 && dsr.transpose <= 24);
+
+      const pss = mapGmToPss480Voice(gm);
+      assert.ok(pss.voiceIndex >= 0 && pss.voiceIndex < 100, `GM ${gm} -> invalid PSS voice ${pss.voiceIndex}`);
+      assert.ok(pss.transpose >= -24 && pss.transpose <= 24);
+    }
   });
 
   it('dispatches notes and releases all active notes cleanly on stop()', () => {
@@ -62,7 +128,6 @@ describe('DemoMidiPlayer & MIDI event translation', () => {
       { singleTimbre: true }
     );
 
-    // Inject a tiny synthetic event list: immediate Note On, delayed Note Off
     player.events = [
       { playTime: 0, subtype: 0x9, channel: 0, param1: 60, param2: 100 },
       { playTime: 0, subtype: 0x9, channel: 0, param1: 64, param2: 90 },
@@ -77,7 +142,6 @@ describe('DemoMidiPlayer & MIDI event translation', () => {
     ]);
     assert.ok(lit.has(60) && lit.has(64));
 
-    // Stop must release both active notes and clear visual state
     assert.equal(player.stop(), true);
     assert.equal(player.isPlaying(), false);
     assert.equal(lit.size, 0);
