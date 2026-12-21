@@ -1,0 +1,151 @@
+import createYmfmSynth from './ymfm-synth.js';
+
+class YmfmSynthProcessor extends AudioWorkletProcessor {
+  constructor() {
+    super();
+    this.mod = null;
+    this.ready = false;
+    this.pendingMessages = [];
+    this.leftPtr = 0;
+    this.rightPtr = 0;
+    this.bufFrames = 0;
+    this.patchPtr = 0;
+    this.patchCapacity = 0;
+
+    this.port.onmessage = (event) => {
+      const msg = event.data;
+      if (!msg || typeof msg !== 'object') return;
+      if (msg.type === 'init') {
+        this.initWasm(msg.wasmBinary);
+      } else if (this.ready) {
+        this.handleCommand(msg);
+      } else {
+        this.pendingMessages.push(msg);
+      }
+    };
+  }
+
+  async initWasm(wasmBinary) {
+    try {
+      const mod = await createYmfmSynth({
+        instantiateWasm(imports, receiveInstance) {
+          WebAssembly.instantiate(wasmBinary, imports)
+            .then((result) => receiveInstance(result.instance))
+            .catch((err) => {
+              this.port.postMessage({ type: 'error', message: String(err) });
+            });
+          return {};
+        },
+      });
+
+      this.mod = mod;
+      this.ensureRenderBuffers(128);
+      mod._synth_init(Math.round(sampleRate));
+      this.ready = true;
+
+      while (this.pendingMessages.length > 0) {
+        this.handleCommand(this.pendingMessages.shift());
+      }
+
+      this.port.postMessage({ type: 'ready' });
+    } catch (err) {
+      this.port.postMessage({ type: 'error', message: String(err) });
+    }
+  }
+
+  ensureRenderBuffers(numFrames) {
+    if (numFrames <= this.bufFrames || !this.mod) return;
+    if (this.leftPtr) this.mod._free(this.leftPtr);
+    if (this.rightPtr) this.mod._free(this.rightPtr);
+    this.leftPtr = this.mod._malloc(numFrames * 4);
+    this.rightPtr = this.mod._malloc(numFrames * 4);
+    this.bufFrames = numFrames;
+  }
+
+  ensurePatchBuffer(length) {
+    if (length <= this.patchCapacity || !this.mod) return;
+    if (this.patchPtr) this.mod._free(this.patchPtr);
+    this.patchPtr = this.mod._malloc(length);
+    this.patchCapacity = length;
+  }
+
+  handleCommand(msg) {
+    const mod = this.mod;
+    if (!mod) return;
+
+    switch (msg.type) {
+      case 'setChip':
+        mod._synth_set_chip(msg.chipId | 0);
+        break;
+      case 'setPatch': {
+        const values = msg.values;
+        if (values && values.length > 0) {
+          this.ensurePatchBuffer(values.length);
+          mod.HEAPU8.set(values, this.patchPtr);
+          mod._synth_set_patch(this.patchPtr, values.length);
+        }
+        break;
+      }
+      case 'setParam':
+        mod._synth_set_param(msg.paramIdx | 0, msg.value & 0xff);
+        break;
+      case 'writeReg':
+        mod._synth_write_reg(msg.chipId | 0, msg.addr & 0xffff, msg.data & 0xff);
+        break;
+      case 'noteOn':
+        mod._synth_note_on(msg.channel & 0x0f, msg.note & 0x7f, msg.velocity & 0x7f);
+        break;
+      case 'noteOff':
+        mod._synth_note_off(msg.channel & 0x0f, msg.note & 0x7f);
+        break;
+      case 'cc':
+        mod._synth_control_change(msg.channel & 0x0f, msg.cc & 0x7f, msg.value & 0x7f);
+        break;
+      case 'pitchBend':
+        mod._synth_pitch_bend(msg.channel & 0x0f, msg.lsb & 0x7f, msg.msb & 0x7f);
+        break;
+      case 'allNotesOff':
+        mod._synth_all_notes_off();
+        break;
+      case 'panic':
+        mod._synth_panic();
+        break;
+      case 'reset':
+        mod._synth_reset();
+        break;
+      default:
+        break;
+    }
+  }
+
+  process(_inputs, outputs) {
+    const output = outputs[0];
+    if (!output || output.length === 0) return true;
+
+    const outL = output[0];
+    const outR = output[1] || outL;
+    const frames = outL.length;
+
+    if (!this.ready || !this.mod) {
+      outL.fill(0);
+      if (outR !== outL) outR.fill(0);
+      return true;
+    }
+
+    this.ensureRenderBuffers(frames);
+    this.mod._synth_render(this.leftPtr, this.rightPtr, frames);
+
+    // Read HEAPF32 fresh after WASM call in case ALLOW_MEMORY_GROWTH resized the buffer.
+    const heap = this.mod.HEAPF32;
+    const leftOffset = this.leftPtr >> 2;
+    const rightOffset = this.rightPtr >> 2;
+    outL.set(heap.subarray(leftOffset, leftOffset + frames));
+    if (outR !== outL) {
+      outR.set(heap.subarray(rightOffset, rightOffset + frames));
+    }
+
+    return true;
+  }
+}
+
+registerProcessor('ymfm-synth-processor', YmfmSynthProcessor);
