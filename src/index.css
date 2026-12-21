@@ -201,23 +201,21 @@ button.box-button {
   text-transform: uppercase;
   color: white;
   font-size: 9.5px;
-  font-weight: 600;
-  letter-spacing: 0.03em;
   border: 0;
-  padding: 2px 8px;
+  padding: 2px 3px;
   border-radius: 2px;
   box-shadow: inset 0 -3px #0006, 0 1px 0 #0008;
   height: 28px;
-  min-width: 60px;
   box-sizing: border-box;
   display: inline-flex;
-  align-items: center;
-  justify-content: center;
+  width: 64px;
   vertical-align: middle;
+  margin: 0 4px;
+  text-align: left;
   cursor: pointer;
 }
 button.box-button:active:not(:disabled) {
-  padding: 5px 8px 2px;
+  padding: 5px 3px 2px;
   box-shadow: inset 0 3px var(--bg), 0 1px 0 #0008;
 }
 button.box-button:disabled {
@@ -225,19 +223,13 @@ button.box-button:disabled {
   cursor: default;
 }
 button.box-button.neutral {
-  background-color: #555;
+  background-color: #666;
 }
 button.box-button.neutral:active:not(:disabled) {
-  background-color: #444;
-}
-button.box-button.yellow {
-  color: #1a1a1a;
+  background-color: #555;
 }
 button.box-button.danger {
   background-color: #b83b3b;
-}
-button.box-button.dirty {
-  box-shadow: inset 0 -3px #0006, 0 0 0 1px #ff9a9a, 0 1px 0 #0008;
 }
 
 .button-container button {
@@ -295,13 +287,14 @@ header, .app-settings {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 6px;
+  row-gap: 6px;
+  margin-left: -4px;
 }
 .preset-actions-divider {
   width: 1px;
   height: 20px;
   background: var(--lighter);
-  margin: 0 2px;
+  margin: 0 4px;
 }
 .app-settings .preset-status {
   margin: 4px 0 0 140px;
@@ -351,7 +344,7 @@ dialog.confirm-dialog h1 {
 .confirm-dialog-actions {
   display: flex;
   justify-content: flex-end;
-  gap: 8px;
+  margin-right: -4px;
 }
 
 .algorithms {

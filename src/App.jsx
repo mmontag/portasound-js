@@ -142,7 +142,7 @@ class App extends React.Component {
         actions: [
           { value: 'cancel', label: 'Cancel', variant: 'neutral', safe: true },
           { value: 'discard', label: 'Discard', variant: 'cyan' },
-          { value: 'save', label: 'Save & Continue', variant: '' },
+          { value: 'save', label: 'Save', variant: '' },
         ],
         onResolve: (result) => {
           if (result === 'save') {
@@ -642,7 +642,7 @@ class App extends React.Component {
               <div className="preset-actions-buttons">
                 <button
                   type="button"
-                  className={`box-button ${dirty ? 'dirty' : ''}`.trim()}
+                  className="box-button"
                   onClick={this.handleSavePreset}
                   disabled={!dirty}
                 >
