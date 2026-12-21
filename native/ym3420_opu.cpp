@@ -231,15 +231,13 @@ std::string opu_registers::log_keyon(uint32_t choffs, uint32_t opoffs)
 }
 
 ym3420::ym3420(ymfm::ymfm_interface &intf)
-	: m_fm(intf),
-	  m_active_channels(0)
+	: m_fm(intf)
 {
 }
 
 void ym3420::reset()
 {
 	m_fm.reset();
-	m_active_channels = 0;
 }
 
 void ym3420::write_reg(uint16_t addr, uint8_t data)
@@ -247,14 +245,47 @@ void ym3420::write_reg(uint16_t addr, uint8_t data)
 	m_fm.write(addr, data);
 }
 
+bool ym3420::is_channel_active(uint32_t ch) const
+{
+	if (ch >= CHANNELS)
+		return false;
+	auto *car = m_fm.debug_operator(ch + CHANNELS);
+	if (!car)
+		return false;
+	return car->debug_eg_state() != ymfm::EG_RELEASE || car->debug_eg_attenuation() < 0x380;
+}
+
 void ym3420::generate(output_data *output, uint32_t numsamples)
 {
 	for (uint32_t samp = 0; samp < numsamples; samp++, output++)
 	{
-		m_active_channels = m_fm.clock(fm_engine::ALL_CHANNELS);
+		m_fm.clock(fm_engine::ALL_CHANNELS);
 		m_fm.output(output->clear(), 0, 32767, fm_engine::ALL_CHANNELS);
 		output->roundtrip_fp();
 	}
+}
+
+void ym3420::generate_stereo(const float *pan_left, const float *pan_right, float &out_l, float &out_r)
+{
+	m_fm.clock(fm_engine::ALL_CHANNELS);
+
+	float sum_l = 0.0f;
+	float sum_r = 0.0f;
+	output_data ch_out;
+
+	for (uint32_t ch = 0; ch < CHANNELS; ch++)
+	{
+		m_fm.output(ch_out.clear(), 0, 32767, 1u << ch);
+		if (ch_out.data[0] == 0)
+			continue;
+		ch_out.roundtrip_fp();
+		float sample = static_cast<float>(ch_out.data[0]);
+		sum_l += sample * pan_left[ch];
+		sum_r += sample * pan_right[ch];
+	}
+
+	out_l = sum_l;
+	out_r = sum_r;
 }
 
 } // namespace portasound

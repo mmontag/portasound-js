@@ -99,6 +99,7 @@ const linkFlags = [
   '-sENVIRONMENT=web,worker',
   '-sALLOW_MEMORY_GROWTH',
   '-sMALLOC=emmalloc',
+  '-sINCOMING_MODULE_JS_API=wasmBinary,instantiateWasm',
   `-sEXPORTED_FUNCTIONS=${exportedFunctions.join(',')}`,
   '-sEXPORTED_RUNTIME_METHODS=HEAPF32,HEAPU8',
 ];

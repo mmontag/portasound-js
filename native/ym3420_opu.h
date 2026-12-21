@@ -154,12 +154,11 @@ public:
 	void reset();
 	void write_reg(uint16_t addr, uint8_t data);
 	void generate(output_data *output, uint32_t numsamples = 1);
-	uint32_t active_channels() const { return m_active_channels; }
-	bool is_channel_active(uint32_t ch) const { return (m_active_channels & (1u << ch)) != 0; }
+	void generate_stereo(const float *pan_left, const float *pan_right, float &out_l, float &out_r);
+	bool is_channel_active(uint32_t ch) const;
 
 private:
 	fm_engine m_fm;
-	uint32_t m_active_channels;
 };
 
 } // namespace portasound
