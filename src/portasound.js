@@ -17,6 +17,7 @@ const paramsPss480 = [
     sysexBit: 4,
     value: 7,
     valueFn: fineDetuneFn,
+    parseValueFn: parseFineDetuneFn,
   },
   {
     name: 'Fine Detune (Carrier)',
@@ -26,6 +27,7 @@ const paramsPss480 = [
     sysexBit: 4,
     value: 7,
     valueFn: fineDetuneFn,
+    parseValueFn: parseFineDetuneFn,
   },
   {
     name: 'Multiplier (Modulator)',
@@ -51,6 +53,7 @@ const paramsPss480 = [
     sysexBit: 0,
     value: 58,
     valueFn: levelFn,
+    parseValueFn: levelFn,
   },
   {
     name: 'Total Level (Carrier)',
@@ -60,6 +63,7 @@ const paramsPss480 = [
     sysexBit: 0,
     value: 88,
     valueFn: levelFn,
+    parseValueFn: levelFn,
   },
   { // TODO: map to linear scaling; 0 is middle value
     name: 'Level Key Scaling (Hi) (Modulator)',
@@ -117,6 +121,7 @@ const paramsPss480 = [
     sysexBit: 0,
     value: 5,
     valueFn: invert64Fn,
+    parseValueFn: invert64Fn,
   },
   {
     name: 'Attack Rate (Carrier)',
@@ -126,6 +131,7 @@ const paramsPss480 = [
     sysexBit: 0,
     value: 5,
     valueFn: invert64Fn,
+    parseValueFn: invert64Fn,
   },
   {
     name: 'Amplitude Modulation Enable (Modulator)',
@@ -167,6 +173,7 @@ const paramsPss480 = [
     sysexBit: 0,
     value: 40,
     valueFn: invert64Fn,
+    parseValueFn: invert64Fn,
   },
   {
     name: 'Decay 1 Rate (Carrier)',
@@ -176,6 +183,7 @@ const paramsPss480 = [
     sysexBit: 0,
     value: 48,
     valueFn: invert64Fn,
+    parseValueFn: invert64Fn,
   },
   {
     name: 'Sine Table Form (Modulator)',
@@ -201,6 +209,7 @@ const paramsPss480 = [
     sysexBit: 0,
     value: 59,
     valueFn: invert64Fn,
+    parseValueFn: invert64Fn,
   },
   {
     name: 'Decay 2 Rate (Carrier)',
@@ -210,6 +219,7 @@ const paramsPss480 = [
     sysexBit: 0,
     value: 59,
     valueFn: invert64Fn,
+    parseValueFn: invert64Fn,
   },
 
   {
@@ -220,6 +230,7 @@ const paramsPss480 = [
     sysexBit: 4,
     value: 3,
     valueFn: invert16Fn,
+    parseValueFn: invert16Fn,
   },
   {
     name: 'Decay 1 Level (Carrier)',
@@ -229,6 +240,7 @@ const paramsPss480 = [
     sysexBit: 4,
     value: 3,
     valueFn: invert16Fn,
+    parseValueFn: invert16Fn,
   },
 
   {
@@ -239,6 +251,7 @@ const paramsPss480 = [
     sysexBit: 0,
     value: 5,
     valueFn: invert16Fn,
+    parseValueFn: invert16Fn,
   },
   {
     name: 'Release Rate (Carrier)',
@@ -248,6 +261,7 @@ const paramsPss480 = [
     sysexBit: 0,
     value: 5,
     valueFn: invert16Fn,
+    parseValueFn: invert16Fn,
   },
   {
     name: 'Feedback',
@@ -281,6 +295,7 @@ const paramsPss480 = [
     sysexBit: 0,
     value: 9,
     valueFn: invert16Fn,
+    parseValueFn: invert16Fn,
   },
   {
     name: 'Sustain Release Rate (Carrier)',
@@ -290,6 +305,7 @@ const paramsPss480 = [
     sysexBit: 0,
     value: 9,
     valueFn: invert16Fn,
+    parseValueFn: invert16Fn,
   },
   {
     name: 'Vibrato Delay Time',
@@ -446,6 +462,7 @@ for (let i = 0; i < 4; i++) {
       sysexBit: 0,
       value: i === 0 ? 48 : 0,
       valueFn: invert64Fn,
+      parseValueFn: invert64Fn,
     },
     {
       name: 'Frequency Multiplier',
@@ -463,6 +480,7 @@ for (let i = 0; i < 4; i++) {
       sysexBit: 4,
       value: 0,
       valueFn: v => v | 0b1000, // Wave Select Enable bit
+      parseValueFn: v => v & 0b0111,
     },
     {
       name: 'Fixed Range',
@@ -520,6 +538,7 @@ for (let i = 0; i < 4; i++) {
       sysexBit: 0,
       value: 2,
       valueFn: invert32Fn,
+      parseValueFn: invert32Fn,
     },
     {
       name: 'Decay 1 Rate',
@@ -529,6 +548,7 @@ for (let i = 0; i < 4; i++) {
       sysexBit: 0,
       value: 28,
       valueFn: invert32Fn,
+      parseValueFn: invert32Fn,
     },
     {
       name: 'Decay 1 Level',
@@ -538,6 +558,7 @@ for (let i = 0; i < 4; i++) {
       sysexBit: 4,
       value: 11,
       valueFn: invert16Fn,
+      parseValueFn: invert16Fn,
     },
     {
       name: 'Decay 2 Rate',
@@ -547,6 +568,7 @@ for (let i = 0; i < 4; i++) {
       sysexBit: 0,
       value: 31,
       valueFn: invert32Fn,
+      parseValueFn: invert32Fn,
     },
     {
       name: 'Release Rate',
@@ -556,6 +578,7 @@ for (let i = 0; i < 4; i++) {
       sysexBit: 0,
       value: 3,
       valueFn: invert16Fn,
+      parseValueFn: invert16Fn,
     },
     {
       name: 'Key Velocity Sensitivity',
@@ -615,8 +638,18 @@ for (let i = 0; i < 162; i++) {
 
 
 
+function clamp(val, min, max) {
+  return Math.min(Math.max(val, min), max);
+}
+
 function fineDetuneFn(val) {
   return ((val - 7 < 0) ? 0b1000 : 0) | Math.abs(val - 7);
+}
+
+function parseFineDetuneFn(raw) {
+  const sign = (raw & 0b1000) ? -1 : 1;
+  const mag = raw & 0b0111;
+  return clamp(7 + sign * mag, 0, 14);
 }
 
 function levelFn(val) {
@@ -645,9 +678,7 @@ function hexToBytes(text) {
   return bytes;
 }
 
-
-function buildSysexDsr2000(values) {
-  const params = paramsDsr2000;
+function buildSysexDsr2000(values, params = paramsDsr2000, voiceNum = 0x01) {
   const header = [
     // Yamaha DSR-2000 voice bulk dump sysex header
     0xF0, 0x43, 0x73, 0x0d, 0x06, 0x50, 0x00, 0x00
@@ -660,20 +691,19 @@ function buildSysexDsr2000(values) {
     const value = param.valueFn ? param.valueFn(values[i]) : values[i];
     data[param.sysexByte] |= (value << param.sysexBit);
   }
-  // for (let i = 61; i < 73; i++) data[i] = 0xff; // messing around
-  // for (let i = 54; i < 58; i++) data[i] = 0xff;
-  // [49, 52, 59, 80].forEach(i => data[i] = 0b11111111);
-  // data[73] = 0b00000111;
-  data[51] = 16; // Total Level attenuation
-  console.log('data:', bytesToHex(data));
+  if (params === paramsDsr2000) {
+    data[51] = 16; // Total Level attenuation
+  }
 
-  const voiceNum = 0x01;
   const splitData = data.map(splitByte).flat();
   const innerChecksum = splitByte(checksum(data));
   const outerChecksum = yamahaChecksum([voiceNum, ...splitData, ...innerChecksum]);
   const bytes = [...header, ...length, voiceNum, ...splitData, ...innerChecksum, outerChecksum, 0xf7];
-  console.log('Composed DSR-2000 message:', bytesToHex(bytes));
   return bytes;
+}
+
+function buildSysexTestBench(values, voiceNum = 0x01) {
+  return buildSysexDsr2000(values, paramsTestBench, voiceNum);
 }
 
 function splitByte(byte) {
@@ -766,18 +796,174 @@ function bytesToString(data) {
   return ('[' + data.map(n => ('0' + n.toString(16)).slice(-2)).join(' ') + ']').toUpperCase();
 }
 
-function sendSysexPss480(midiOutput, values) {
+function joinNibbles(nibbles) {
+  if (nibbles.length % 2 !== 0) {
+    throw new Error('SysEx nibble payload must have an even number of bytes.');
+  }
+  const data = new Array(nibbles.length / 2);
+  for (let i = 0; i < data.length; i++) {
+    const hi = nibbles[i * 2];
+    const lo = nibbles[i * 2 + 1];
+    if (hi > 0x0F || lo > 0x0F) {
+      throw new Error('SysEx nibble payload contains a byte outside 0x00–0x0F.');
+    }
+    data[i] = (hi << 4) | lo;
+  }
+  return data;
+}
+
+function unpackParams(dataBytes, params) {
+  return params.map((param) => {
+    const bits = Math.ceil(Math.log2(param.range));
+    const mask = (1 << bits) - 1;
+    const raw = ((dataBytes[param.sysexByte] || 0) >> param.sysexBit) & mask;
+    const decoded = param.parseValueFn ? param.parseValueFn(raw) : raw;
+    return clamp(decoded, 0, param.range - 1);
+  });
+}
+
+function extractSysexMessages(bytes) {
+  const messages = [];
+  let start = -1;
+  for (let i = 0; i < bytes.length; i++) {
+    if (bytes[i] === 0xF0) {
+      start = i;
+    } else if (bytes[i] === 0xF7 && start !== -1) {
+      messages.push(bytes.subarray(start, i + 1));
+      start = -1;
+    }
+  }
+  return messages;
+}
+
+function parsePss480Message(msg) {
+  if (msg.length !== 72) {
+    throw new Error(`Invalid PSS-480 SysEx length: expected 72 bytes, got ${msg.length}.`);
+  }
+  const expectedChecksum = yamahaChecksum(msg.subarray(4, 70));
+  if (msg[70] !== expectedChecksum) {
+    throw new Error(
+      `Invalid PSS-480 SysEx checksum: expected 0x${expectedChecksum.toString(16)}, got 0x${msg[70].toString(16)}.`
+    );
+  }
+  const data = joinNibbles(msg.subarray(4, 70));
+  const values = unpackParams(data, paramsPss480);
+  return { voiceNum: values[0], values };
+}
+
+function parseDsr2000Message(msg, targetParams) {
+  const voices = [];
+  let offset = 5;
+  const end = msg.length - 1; // exclude trailing 0xF7
+
+  while (offset < end) {
+    if (offset + 5 > end) {
+      throw new Error('Truncated DSR-2000 SysEx block header.');
+    }
+    const blockType = msg[offset];
+    if (msg[offset + 1] !== 0x00 || msg[offset + 2] !== 0x00) {
+      throw new Error(`Unexpected DSR-2000 SysEx block marker at offset ${offset}.`);
+    }
+    const count = ((msg[offset + 3] & 0x0F) << 4) + (msg[offset + 4] & 0x0F);
+    const blockEnd = offset + 5 + count + 1;
+    if (blockEnd > end) {
+      throw new Error(`Truncated DSR-2000 SysEx block at offset ${offset}.`);
+    }
+
+    if (blockType === 0x50) {
+      if (count !== 165) {
+        throw new Error(`Unexpected DSR-2000 voice byte count: expected 165, got ${count}.`);
+      }
+      const payload = msg.subarray(offset + 5, offset + 5 + 165);
+      const outerChecksum = msg[offset + 5 + 165];
+      const expectedOuter = yamahaChecksum(payload);
+      if (outerChecksum !== expectedOuter) {
+        throw new Error(
+          `Invalid DSR-2000 outer checksum on voice ${payload[0]}: expected 0x${expectedOuter.toString(16)}, got 0x${outerChecksum.toString(16)}.`
+        );
+      }
+      const voiceNum = payload[0];
+      const data = joinNibbles(payload.subarray(1, 163));
+      const [innerChecksumByte] = joinNibbles(payload.subarray(163, 165));
+      const expectedInner = checksum(data) & 0xFF;
+      if (innerChecksumByte !== expectedInner) {
+        throw new Error(
+          `Invalid DSR-2000 inner checksum on voice ${voiceNum}: expected 0x${expectedInner.toString(16)}, got 0x${innerChecksumByte.toString(16)}.`
+        );
+      }
+      voices.push({ voiceNum, values: unpackParams(data, targetParams) });
+    } else if (blockType !== 0x51) {
+      throw new Error(`Unknown DSR-2000 SysEx block type 0x${blockType.toString(16)} at offset ${offset}.`);
+    }
+
+    offset = blockEnd;
+  }
+
+  return voices;
+}
+
+function parseSysexFile(input, preferredLayoutKey = null) {
+  const bytes = input instanceof Uint8Array ? input : new Uint8Array(input);
+  const messages = extractSysexMessages(bytes);
+  if (messages.length === 0) {
+    throw new Error('No valid MIDI SysEx messages (F0 ... F7) found in file.');
+  }
+
+  const first = messages[0];
+  const isPss480 = first.length >= 4 &&
+    first[1] === 0x43 && first[2] === 0x76 && first[3] === 0x00;
+  const isDsr2000 = first.length >= 5 &&
+    first[1] === 0x43 && first[2] === 0x73 && first[3] === 0x0D && first[4] === 0x06;
+
+  if (isPss480) {
+    const voices = [];
+    for (const msg of messages) {
+      if (msg.length >= 4 && msg[1] === 0x43 && msg[2] === 0x76 && msg[3] === 0x00) {
+        voices.push(parsePss480Message(msg));
+      }
+    }
+    if (voices.length === 0) {
+      throw new Error('No valid PSS-480 voices found in SysEx file.');
+    }
+    return { layoutKey: 'pss480', voices };
+  }
+
+  if (isDsr2000) {
+    const targetLayoutKey = preferredLayoutKey === 'testbench' ? 'testbench' : 'dsr2000';
+    const targetParams = targetLayoutKey === 'testbench' ? paramsTestBench : paramsDsr2000;
+    const voices = [];
+    for (const msg of messages) {
+      if (msg.length >= 5 && msg[1] === 0x43 && msg[2] === 0x73 && msg[3] === 0x0D && msg[4] === 0x06) {
+        voices.push(...parseDsr2000Message(msg, targetParams));
+      }
+    }
+    if (voices.length === 0) {
+      throw new Error('No valid DSR-2000 voices found in SysEx file.');
+    }
+    return { layoutKey: targetLayoutKey, voices };
+  }
+
+  throw new Error('Unrecognized SysEx format. Expected Yamaha PSS-480/580/680/780 or DSR-1000/2000 voice data.');
+}
+
+function sendSysexPss480Raw(midiOutput, values) {
+  if (!midiOutput) return;
   // TODO: move bank num out of preset/params
-  const bankNum = parseInt(values[0]);
+  const bankNum = parseInt(values[0], 10) || 0;
   const bytes = buildSysexPss480(values);
   console.log('Sending...', bytesToString(bytes));
   midiOutput.send(bytes);
   // Program Change to force refresh (0 to 4)
   midiOutput.send([0xC0, bankNum]);
 }
-sendSysexPss480 = debounce(sendSysexPss480, 500, { leading: false, trailing: true });
+const sendSysexPss480 = debounce(sendSysexPss480Raw, 500, { leading: false, trailing: true });
+function sendSysexPss480Immediate(midiOutput, values) {
+  sendSysexPss480.cancel();
+  sendSysexPss480Raw(midiOutput, values);
+}
 
-function sendSysexDsr2000(midiOutput, values) {
+function sendSysexDsr2000Raw(midiOutput, values) {
+  if (!midiOutput) return;
   const bytes = buildSysexDsr2000(values);
   console.log('Sending...', bytesToString(bytes));
   midiOutput.send(bytes);
@@ -785,11 +971,36 @@ function sendSysexDsr2000(midiOutput, values) {
   // TODO: fix hardcoded dsr 2000 voice number
   midiOutput.send([0xC0, 0x01]);
 }
-sendSysexDsr2000 = debounce(sendSysexDsr2000, 500, { leading: false, trailing: true });
+const sendSysexDsr2000 = debounce(sendSysexDsr2000Raw, 500, { leading: false, trailing: true });
+function sendSysexDsr2000Immediate(midiOutput, values) {
+  sendSysexDsr2000.cancel();
+  sendSysexDsr2000Raw(midiOutput, values);
+}
+
+function sendSysexTestBenchRaw(midiOutput, values) {
+  if (!midiOutput) return;
+  const bytes = buildSysexTestBench(values);
+  console.log('Sending...', bytesToString(bytes));
+  midiOutput.send(bytes);
+  midiOutput.send([0xC0, 0x01]);
+}
+const sendSysexTestBench = debounce(sendSysexTestBenchRaw, 500, { leading: false, trailing: true });
+function sendSysexTestBenchImmediate(midiOutput, values) {
+  sendSysexTestBench.cancel();
+  sendSysexTestBenchRaw(midiOutput, values);
+}
 
 export {
+  buildSysexPss480,
+  buildSysexDsr2000,
+  buildSysexTestBench,
+  parseSysexFile,
   sendSysexPss480,
+  sendSysexPss480Immediate,
   sendSysexDsr2000,
+  sendSysexDsr2000Immediate,
+  sendSysexTestBench,
+  sendSysexTestBenchImmediate,
   paramsPss480,
   paramsDsr2000,
   paramsTestBench,
