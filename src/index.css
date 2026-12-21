@@ -271,6 +271,9 @@ header, .app-settings {
   color: #aaaaaa;
   font-size: 14px;
 }
+#layout, #preset {
+  width: 220px;
+}
 .preset-actions-divider {
   display: inline-block;
   vertical-align: middle;
