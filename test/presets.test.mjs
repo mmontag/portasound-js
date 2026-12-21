@@ -1,0 +1,176 @@
+import { describe, it } from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  INIT_PRESET_ID,
+  INIT_PRESET_NAME,
+  STORE_KEY,
+  LEGACY_LAYOUT_KEY,
+  getDefaultValues,
+  isPresetDirty,
+  loadStore,
+  saveStore,
+  savePreset,
+  savePresetAs,
+  deletePreset,
+  importSysexVoices,
+  toSysexFilename,
+} from '../src/presets.js';
+
+function createMemoryStorage(initial = {}) {
+  const map = new Map(Object.entries(initial));
+  return {
+    getItem: (key) => (map.has(key) ? map.get(key) : null),
+    setItem: (key, val) => map.set(key, String(val)),
+    removeItem: (key) => map.delete(key),
+    _map: map,
+  };
+}
+
+describe('Preset store persistence & legacy migration', () => {
+  it('migrates legacy parameterLayout and bank_*_preset_* entries into v2 store', () => {
+    const pssDefaults = getDefaultValues('pss480');
+    const dsrDefaults = getDefaultValues('dsr2000');
+    pssDefaults[5] = 42;
+    dsrDefaults[0] = 3;
+
+    const storage = createMemoryStorage({
+      [LEGACY_LAYOUT_KEY]: '1',
+      bank_0_preset_0: JSON.stringify({ name: 'Brass Lead', values: pssDefaults }),
+      bank_0_preset_1: JSON.stringify({ name: 'Wrong Length', values: [1, 2, 3] }),
+      bank_0_preset_2: '{not valid json',
+      bank_1_preset_4: JSON.stringify({ name: 'DX Bell', values: dsrDefaults }),
+    });
+
+    const { store, migratedCount, error } = loadStore(storage);
+    assert.equal(error, null);
+    assert.equal(migratedCount, 2);
+    assert.equal(store.activeLayout, 'dsr2000');
+    assert.equal(store.presets.pss480.length, 1);
+    assert.equal(store.presets.pss480[0].name, 'Brass Lead');
+    assert.deepEqual(store.presets.pss480[0].values, pssDefaults);
+    assert.equal(store.presets.dsr2000.length, 1);
+    assert.equal(store.presets.dsr2000[0].name, 'DX Bell');
+    assert.deepEqual(store.presets.dsr2000[0].values, dsrDefaults);
+    assert.ok(storage.getItem(STORE_KEY), 'migrated store should be persisted under v2 key');
+  });
+
+  it('recovers gracefully from corrupt v2 storage JSON and write failures', () => {
+    const corrupt = createMemoryStorage({ [STORE_KEY]: '{broken' });
+    const loaded = loadStore(corrupt);
+    assert.ok(loaded.error);
+    assert.equal(loaded.store.activeLayout, 'pss480');
+    assert.deepEqual(loaded.store.presets.pss480, []);
+
+    const throwingStorage = {
+      getItem: () => null,
+      setItem: () => {
+        throw new Error('QuotaExceededError');
+      },
+    };
+    const res = saveStore(loaded.store, throwingStorage);
+    assert.equal(res.ok, false);
+    assert.match(res.error, /QuotaExceededError/);
+  });
+});
+
+describe('Preset CRUD and derived dirty state', () => {
+  it('creates a new preset when saving from Init and updates in place for user presets', () => {
+    const defaults = getDefaultValues('pss480');
+    const edited = defaults.slice();
+    edited[5] = 77;
+
+    // Saving from Init with default "Init" name creates "Custom"
+    const r1 = savePreset([], INIT_PRESET_ID, INIT_PRESET_NAME, edited);
+    assert.equal(r1.created, true);
+    assert.equal(r1.savedPreset.name, 'Custom');
+    assert.equal(r1.presets.length, 1);
+
+    // Updating the saved user preset in place (including rename)
+    const edited2 = edited.slice();
+    edited2[6] = 55;
+    const r2 = savePreset(r1.presets, r1.savedPreset.id, 'Warm Pad', edited2);
+    assert.equal(r2.created, false);
+    assert.equal(r2.presets.length, 1);
+    assert.equal(r2.savedPreset.id, r1.savedPreset.id);
+    assert.equal(r2.savedPreset.name, 'Warm Pad');
+    assert.equal(r2.savedPreset.values[6], 55);
+
+    // Blank name keeps existing name
+    const r3 = savePreset(r2.presets, r2.savedPreset.id, '   ', edited2);
+    assert.equal(r3.savedPreset.name, 'Warm Pad');
+  });
+
+  it('deduplicates names on Save As', () => {
+    const defaults = getDefaultValues('pss480');
+    const r1 = savePresetAs([], 'Acid Bass', defaults);
+    const r2 = savePresetAs(r1.presets, 'Acid Bass', defaults);
+    const r3 = savePresetAs(r2.presets, 'Acid Bass', defaults);
+    assert.deepEqual(
+      r3.presets.map((p) => p.name),
+      ['Acid Bass', 'Acid Bass (2)', 'Acid Bass (3)']
+    );
+  });
+
+  it('deletes presets and picks neighbor or Init fallback', () => {
+    const defaults = getDefaultValues('pss480');
+    const r1 = savePresetAs([], 'One', defaults);
+    const r2 = savePresetAs(r1.presets, 'Two', defaults);
+    const r3 = savePresetAs(r2.presets, 'Three', defaults);
+
+    const d1 = deletePreset(r3.presets, r2.savedPreset.id);
+    assert.equal(d1.deletedPreset.name, 'Two');
+    assert.equal(d1.nextPresetId, r3.savedPreset.id);
+
+    const d2 = deletePreset(d1.presets, r3.savedPreset.id);
+    assert.equal(d2.nextPresetId, r1.savedPreset.id);
+
+    const d3 = deletePreset(d2.presets, r1.savedPreset.id);
+    assert.equal(d3.presets.length, 0);
+    assert.equal(d3.nextPresetId, INIT_PRESET_ID);
+  });
+
+  it('derives isDirty accurately for values and names', () => {
+    const defaults = getDefaultValues('pss480');
+    assert.equal(isPresetDirty(null, INIT_PRESET_NAME, defaults, defaults), false);
+
+    const tweaked = defaults.slice();
+    tweaked[3] = (tweaked[3] + 1) % 16;
+    assert.equal(isPresetDirty(null, INIT_PRESET_NAME, tweaked, defaults), true);
+
+    // Moving slider back clears dirty
+    tweaked[3] = defaults[3];
+    assert.equal(isPresetDirty(null, INIT_PRESET_NAME, tweaked, defaults), false);
+
+    // Renaming marks dirty
+    const saved = { id: 'p1', name: 'Bass', values: defaults };
+    assert.equal(isPresetDirty(saved, 'Bass', defaults, defaults), false);
+    assert.equal(isPresetDirty(saved, 'Sub Bass', defaults, defaults), true);
+    assert.equal(isPresetDirty(saved, '  Bass  ', defaults, defaults), false);
+  });
+
+  it('imports single and multi-voice sysex batches with unique names', () => {
+    const defaults = getDefaultValues('dsr2000');
+    const single = importSysexVoices([], [{ voiceNum: 0, values: defaults }], 'my-patch.syx');
+    assert.equal(single.importedPresets.length, 1);
+    assert.equal(single.importedPresets[0].name, 'my-patch');
+
+    const batch = importSysexVoices(
+      single.presets,
+      [
+        { voiceNum: 0, values: defaults },
+        { voiceNum: 1, values: defaults },
+      ],
+      'DSR2000_voice_dump.syx'
+    );
+    assert.deepEqual(
+      batch.importedPresets.map((p) => p.name),
+      ['DSR2000_voice_dump #01', 'DSR2000_voice_dump #02']
+    );
+  });
+
+  it('sanitizes exported .syx filenames', () => {
+    assert.equal(toSysexFilename('Warm Brass!'), 'warm-brass.syx');
+    assert.equal(toSysexFilename('   '), 'preset.syx');
+    assert.equal(toSysexFilename('DX_Bell 2'), 'dx_bell-2.syx');
+  });
+});
