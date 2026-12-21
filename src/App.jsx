@@ -61,7 +61,6 @@ class App extends React.Component {
       layoutKey,
       presetsByLayout: store.presets,
       activePresetByLayout: store.activePresetByLayout,
-      workingName: savedPreset ? savedPreset.name : INIT_PRESET_NAME,
       workingValues: savedPreset ? savedPreset.values.slice() : getDefaultValues(layoutKey),
       statusMessage,
       statusIsError,
@@ -93,9 +92,10 @@ class App extends React.Component {
 
   isDirty = (state = this.state) => {
     const saved = this.getSavedPreset(state);
+    const baseName = saved ? saved.name : INIT_PRESET_NAME;
     return isPresetDirty(
       saved,
-      state.workingName,
+      baseName,
       state.workingValues,
       getDefaultValues(state.layoutKey)
     );
@@ -155,23 +155,24 @@ class App extends React.Component {
     });
   };
 
-  handleDialogResult = (result) => {
+  handleDialogResult = (result, inputValue) => {
     const dialog = this.state.confirmDialog;
     this.setState({ confirmDialog: null }, () => {
       if (dialog && typeof dialog.onResolve === 'function') {
-        dialog.onResolve(result);
+        dialog.onResolve(result, inputValue);
       }
     });
   };
 
   saveCurrentPreset = (afterSave) => {
-    const { layoutKey, presetsByLayout, activePresetByLayout, workingName, workingValues } = this.state;
+    const { layoutKey, presetsByLayout, activePresetByLayout, workingValues } = this.state;
     const activeId = this.getActivePresetId();
+    const saved = this.getSavedPreset();
     const currentList = presetsByLayout[layoutKey] || [];
     const { presets: nextList, savedPreset, created } = savePreset(
       currentList,
       activeId,
-      workingName,
+      saved ? saved.name : INIT_PRESET_NAME,
       workingValues
     );
 
@@ -182,7 +183,6 @@ class App extends React.Component {
       {
         presetsByLayout: nextPresetsByLayout,
         activePresetByLayout: nextActiveByLayout,
-        workingName: savedPreset.name,
         workingValues: savedPreset.values.slice(),
         statusMessage: created
           ? `Saved new preset "${savedPreset.name}".`
@@ -198,34 +198,58 @@ class App extends React.Component {
 
   handleSavePreset = () => {
     if (!this.isDirty()) return;
+    if (this.getActivePresetId() === INIT_PRESET_ID) {
+      this.handleSaveAsPreset();
+      return;
+    }
     this.saveCurrentPreset();
   };
 
   handleSaveAsPreset = () => {
-    const { layoutKey, presetsByLayout, activePresetByLayout, workingName, workingValues } = this.state;
-    const currentList = presetsByLayout[layoutKey] || [];
-    const { presets: nextList, savedPreset } = savePresetAs(
-      currentList,
-      workingName,
-      workingValues
-    );
+    const saved = this.getSavedPreset();
+    const defaultName = saved ? saved.name : 'Custom';
 
-    const nextPresetsByLayout = { ...presetsByLayout, [layoutKey]: nextList };
-    const nextActiveByLayout = { ...activePresetByLayout, [layoutKey]: savedPreset.id };
+    this.setState({
+      confirmDialog: {
+        title: 'Save Preset As',
+        input: {
+          label: 'Preset Name',
+          defaultValue: defaultName,
+          placeholder: 'Enter preset name',
+        },
+        actions: [
+          { value: 'cancel', label: 'Cancel', variant: 'neutral', safe: true },
+          { value: 'save', label: 'Save', variant: '' },
+        ],
+        onResolve: (result, enteredName) => {
+          if (result !== 'save') return;
 
-    this.setState(
-      {
-        presetsByLayout: nextPresetsByLayout,
-        activePresetByLayout: nextActiveByLayout,
-        workingName: savedPreset.name,
-        workingValues: savedPreset.values.slice(),
-        statusMessage: `Saved new preset "${savedPreset.name}".`,
-        statusIsError: false,
+          const { layoutKey, presetsByLayout, activePresetByLayout, workingValues } = this.state;
+          const currentList = presetsByLayout[layoutKey] || [];
+          const { presets: nextList, savedPreset } = savePresetAs(
+            currentList,
+            enteredName,
+            workingValues
+          );
+
+          const nextPresetsByLayout = { ...presetsByLayout, [layoutKey]: nextList };
+          const nextActiveByLayout = { ...activePresetByLayout, [layoutKey]: savedPreset.id };
+
+          this.setState(
+            {
+              presetsByLayout: nextPresetsByLayout,
+              activePresetByLayout: nextActiveByLayout,
+              workingValues: savedPreset.values.slice(),
+              statusMessage: `Saved new preset "${savedPreset.name}".`,
+              statusIsError: false,
+            },
+            () => {
+              this.persistStore(layoutKey, nextPresetsByLayout, nextActiveByLayout);
+            }
+          );
+        },
       },
-      () => {
-        this.persistStore(layoutKey, nextPresetsByLayout, nextActiveByLayout);
-      }
-    );
+    });
   };
 
   handleRevertPreset = () => {
@@ -236,7 +260,6 @@ class App extends React.Component {
     const nextValues = saved ? saved.values.slice() : getDefaultValues(layoutKey);
 
     this.setState({
-      workingName: nextName,
       workingValues: nextValues,
       statusMessage: `Reverted "${nextName}".`,
       statusIsError: false,
@@ -268,7 +291,6 @@ class App extends React.Component {
           if (!deletedPreset) return;
 
           const nextPreset = nextList.find((p) => p.id === nextPresetId) || null;
-          const nextName = nextPreset ? nextPreset.name : INIT_PRESET_NAME;
           const nextValues = nextPreset ? nextPreset.values.slice() : getDefaultValues(layoutKey);
           const nextPresetsByLayout = { ...presetsByLayout, [layoutKey]: nextList };
           const nextActiveByLayout = { ...activePresetByLayout, [layoutKey]: nextPresetId };
@@ -277,7 +299,6 @@ class App extends React.Component {
             {
               presetsByLayout: nextPresetsByLayout,
               activePresetByLayout: nextActiveByLayout,
-              workingName: nextName,
               workingValues: nextValues,
               statusMessage: `Deleted "${deletedPreset.name}".`,
               statusIsError: false,
@@ -308,7 +329,6 @@ class App extends React.Component {
       this.setState(
         {
           activePresetByLayout: nextActiveByLayout,
-          workingName: nextName,
           workingValues: nextValues,
           statusMessage: `Loaded "${nextName}".`,
           statusIsError: false,
@@ -331,7 +351,6 @@ class App extends React.Component {
       const storedPresetId = activePresetByLayout[nextLayoutKey] || INIT_PRESET_ID;
       const target = nextList.find((p) => p.id === storedPresetId) || null;
       const resolvedId = target ? target.id : INIT_PRESET_ID;
-      const nextName = target ? target.name : INIT_PRESET_NAME;
       const nextValues = target ? target.values.slice() : getDefaultValues(nextLayoutKey);
       const nextActiveByLayout = { ...activePresetByLayout, [nextLayoutKey]: resolvedId };
 
@@ -339,7 +358,6 @@ class App extends React.Component {
         {
           layoutKey: nextLayoutKey,
           activePresetByLayout: nextActiveByLayout,
-          workingName: nextName,
           workingValues: nextValues,
           statusMessage: '',
           statusIsError: false,
@@ -352,26 +370,12 @@ class App extends React.Component {
     });
   };
 
-  handlePresetNameChange = (e) => {
-    this.setState({ workingName: e.target.value });
-  };
-
-  handlePresetNameKeyDown = (e) => {
-    if (e.key === 'Enter') {
-      e.preventDefault();
-      // IME-safe check (including Safari's keyCode 229 fallback)
-      if (e.nativeEvent.isComposing || e.keyCode === 229) {
-        return;
-      }
-      this.handleSavePreset();
-    }
-  };
-
   handleExportSysex = () => {
-    const { layoutKey, workingName, workingValues } = this.state;
+    const { layoutKey, workingValues } = this.state;
+    const saved = this.getSavedPreset();
     const layout = getLayout(layoutKey);
     const bytes = Uint8Array.from(layout.buildSysex(workingValues));
-    const filename = toSysexFilename(workingName);
+    const filename = toSysexFilename(saved ? saved.name : INIT_PRESET_NAME);
     const blob = new Blob([bytes], { type: 'application/octet-stream' });
     const url = URL.createObjectURL(blob);
 
@@ -436,7 +440,6 @@ class App extends React.Component {
           layoutKey: targetLayoutKey,
           presetsByLayout: nextPresetsByLayout,
           activePresetByLayout: nextActiveByLayout,
-          workingName: first.name,
           workingValues: first.values.slice(),
           statusMessage: message,
           statusIsError: false,
@@ -546,7 +549,6 @@ class App extends React.Component {
       midiOutputId,
       layoutKey,
       presetsByLayout,
-      workingName,
       workingValues,
       statusMessage,
       statusIsError,
@@ -612,18 +614,7 @@ class App extends React.Component {
                     ))}
                   </optgroup>
                 )}
-              </select>{' '}
-              <label htmlFor="presetName" className="visually-hidden">
-                Preset Name
-              </label>
-              <input
-                id="presetName"
-                type="text"
-                placeholder="Preset name"
-                value={workingName}
-                onChange={this.handlePresetNameChange}
-                onKeyDown={this.handlePresetNameKeyDown}
-              />
+              </select>
             </p>
             <div className="preset-actions">
               <span className="preset-actions-spacer" aria-hidden="true" />

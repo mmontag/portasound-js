@@ -338,6 +338,19 @@ dialog.confirm-dialog h1 {
   line-height: 1.45;
   color: var(--text);
 }
+.confirm-dialog-field {
+  margin: 0 0 16px;
+}
+.confirm-dialog-label {
+  display: block;
+  margin-bottom: 6px;
+  font-size: 12px;
+  color: #aaaaaa;
+}
+.confirm-dialog-input {
+  width: 100%;
+  box-sizing: border-box;
+}
 .confirm-dialog-actions {
   display: flex;
   justify-content: flex-end;
