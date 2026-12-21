@@ -54,7 +54,7 @@ function run(cmd, args) {
   }
 }
 
-const includeFlag = `-I${path.join(repoRoot, 'third_party', 'ymfm', 'src')}`;
+const includeFlags = ['-isystem', path.join(repoRoot, 'third_party', 'ymfm', 'src')];
 
 for (const unit of sources) {
   run(compiler, [
@@ -63,7 +63,7 @@ for (const unit of sources) {
     '-o',
     unit.obj,
     '-std=c++17',
-    includeFlag,
+    ...includeFlags,
     ...optFlags,
     ...unit.extraFlags,
   ]);
