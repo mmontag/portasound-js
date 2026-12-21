@@ -271,23 +271,9 @@ header, .app-settings {
   color: #aaaaaa;
   font-size: 14px;
 }
-.preset-actions {
-  display: flex;
-  align-items: center;
-  margin: 6px 0 4px;
-}
-.preset-actions-spacer {
-  width: 140px;
-  flex-shrink: 0;
-}
-.preset-actions-buttons {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  row-gap: 6px;
-  margin-left: -4px;
-}
 .preset-actions-divider {
+  display: inline-block;
+  vertical-align: middle;
   width: 1px;
   height: 20px;
   background: var(--lighter);

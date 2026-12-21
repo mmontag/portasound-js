@@ -586,57 +586,52 @@ class App extends React.Component {
                     ))}
                   </optgroup>
                 )}
-              </select>
+              </select>{' '}
+              <button
+                type="button"
+                className="box-button cyan"
+                onClick={this.handleSavePreset}
+              >
+                Save As
+              </button>
+              <button
+                type="button"
+                className="box-button neutral"
+                onClick={this.handleRevertPreset}
+              >
+                Revert
+              </button>
+              <button
+                type="button"
+                className="box-button"
+                onClick={this.handleDeletePreset}
+                disabled={isFactoryInit}
+              >
+                Delete
+              </button>
+              <span className="preset-actions-divider" aria-hidden="true" />
+              <button
+                type="button"
+                className="box-button neutral"
+                onClick={this.handleExportSysex}
+              >
+                Export syx
+              </button>
+              <button
+                type="button"
+                className="box-button neutral"
+                onClick={this.handleImportClick}
+              >
+                Import syx
+              </button>
+              <input
+                ref={this.fileInputRef}
+                type="file"
+                accept=".syx,application/octet-stream"
+                hidden
+                onChange={this.handleImportFileChange}
+              />
             </p>
-            <div className="preset-actions">
-              <span className="preset-actions-spacer" aria-hidden="true" />
-              <div className="preset-actions-buttons">
-                <button
-                  type="button"
-                  className="box-button cyan"
-                  onClick={this.handleSavePreset}
-                >
-                  Save As
-                </button>
-                <button
-                  type="button"
-                  className="box-button neutral"
-                  onClick={this.handleRevertPreset}
-                >
-                  Revert
-                </button>
-                <button
-                  type="button"
-                  className="box-button"
-                  onClick={this.handleDeletePreset}
-                  disabled={isFactoryInit}
-                >
-                  Delete
-                </button>
-                <span className="preset-actions-divider" aria-hidden="true" />
-                <button
-                  type="button"
-                  className="box-button neutral"
-                  onClick={this.handleExportSysex}
-                >
-                  Export syx
-                </button>
-                <button
-                  type="button"
-                  className="box-button neutral"
-                  onClick={this.handleImportClick}
-                >
-                  Import syx
-                </button>
-                <input
-                  ref={this.fileInputRef}
-                  type="file"
-                  accept=".syx,application/octet-stream"
-                  hidden
-                  onChange={this.handleImportFileChange}
-                />
-              </div>
-            </div>
             <p
               role="status"
               aria-live="polite"
