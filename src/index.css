@@ -253,6 +253,10 @@ button.box-button.neutral:active:not(:disabled) {
 button.yellow {
   background-color: #dac20c;
 }
+button.box-button.yellow {
+  color: #1f1f1f;
+  font-weight: 600;
+}
 button.yellow:active {
   background-color: #9b8a0a;
 }
@@ -276,8 +280,46 @@ header, .app-settings {
   color: #aaaaaa;
   font-size: 14px;
 }
-#layout, #preset {
+#layout, #preset, #demoSong {
   width: 220px;
+}
+.demo-drop-hint {
+  margin-left: 6px;
+  font-size: 12px;
+  color: #888;
+  vertical-align: middle;
+  user-select: none;
+}
+.midi-drop-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 1000;
+  pointer-events: none;
+  background: rgba(18, 22, 24, 0.78);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+}
+.midi-drop-overlay-box {
+  border: 2px dashed var(--cyan);
+  border-radius: 6px;
+  background: rgba(34, 34, 34, 0.94);
+  padding: 28px 40px;
+  text-align: center;
+  box-shadow: 0 12px 36px rgba(0, 0, 0, 0.55);
+}
+.midi-drop-overlay-title {
+  font-size: 16px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: #fff;
+  margin-bottom: 8px;
+}
+.midi-drop-overlay-sub {
+  font-size: 13px;
+  color: #bbb;
 }
 .preset-actions-divider {
   display: inline-block;

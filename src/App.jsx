@@ -23,11 +23,27 @@ import { DSR2000 } from './DSR2000';
 import { TestBench } from './TestBench';
 import { ConfirmDialog } from './ConfirmDialog';
 import { PianoKeyboard } from './PianoKeyboard';
-import { BuiltinSynth, BUILTIN_SYNTH_ID, getChipInfoForLayout } from './synth/BuiltinSynth';
-import { DemoMidiPlayer } from './synth/DemoMidiPlayer';
+import {
+  BuiltinSynth,
+  BUILTIN_SYNTH_ID,
+  LIVE_USER_CHANNEL,
+  getChipInfoForLayout,
+} from './synth/BuiltinSynth';
+import {
+  DemoMidiPlayer,
+  parseMidiArrayBuffer,
+  detectMultitimbral,
+} from './synth/DemoMidiPlayer';
+import {
+  DEMO_SONGS,
+  DEFAULT_DEMO_SONG_ID,
+  DROPPED_DEMO_SONG_ID,
+  getDemoSong,
+  formatDroppedMidiName,
+} from './synth/demoSongs';
 
 const MIDI_OUTPUT_ID_KEY = 'midiOutputId';
-const DEMO_MIDI_URL = '/midi/polkadot.mid';
+const DEMO_SONG_ID_KEY = 'demoSongId';
 
 const LAYOUT_COMPONENTS = {
   pss480: PSS480,
@@ -43,9 +59,21 @@ class App extends React.Component {
     this.midiInputListeners = [];
     this.fileInputRef = React.createRef();
     this.statusTimer = null;
-    this.demoBufferPromise = null;
+    this.demoBufferCache = new Map();
+    this.demoPlayToken = 0;
+    this.dragDepth = 0;
     this.demoNoteCounts = new Map();
     this.externalNoteCounts = new Map();
+
+    let initialDemoSongId = DEFAULT_DEMO_SONG_ID;
+    try {
+      const storedDemoSongId = localStorage.getItem(DEMO_SONG_ID_KEY);
+      if (storedDemoSongId && DEMO_SONGS.some((s) => s.id === storedDemoSongId)) {
+        initialDemoSongId = storedDemoSongId;
+      }
+    } catch {
+      // Ignore storage failures
+    }
 
     const { store, migratedCount, error } = loadStore();
     const layoutKey = store.activeLayout;
@@ -67,7 +95,10 @@ class App extends React.Component {
       onNoteOff: this.handleDemoNoteOff,
       onEnded: this.handleDemoEnded,
     });
-    this.demoPlayer.setTarget(this.builtinSynth, { singleTimbre: true });
+    this.demoPlayer.setTarget(this.builtinSynth, {
+      filterDrums: true,
+      allowProgramChange: false,
+    });
 
     let statusMessage = '';
     let statusIsError = false;
@@ -89,6 +120,9 @@ class App extends React.Component {
       statusIsError,
       confirmDialog: null,
       demoPlaying: false,
+      demoSongId: initialDemoSongId,
+      droppedDemoSong: null,
+      isDragOver: false,
       demoActiveNotes: new Set(),
       externalActiveNotes: new Set(),
     };
@@ -103,6 +137,12 @@ class App extends React.Component {
           console.warn('WebMIDI access unavailable:', err);
         });
     }
+    window.addEventListener('dragenter', this.handleWindowDragEnter);
+    window.addEventListener('dragover', this.handleWindowDragOver);
+    window.addEventListener('dragleave', this.handleWindowDragLeave);
+    window.addEventListener('drop', this.handleWindowDrop);
+    window.addEventListener('blur', this.handleWindowDragReset);
+    window.addEventListener('keydown', this.handleWindowDragKeyDown);
     this.scheduleStatusClear();
   }
 
@@ -120,10 +160,17 @@ class App extends React.Component {
       clearTimeout(this.statusTimer);
       this.statusTimer = null;
     }
+    window.removeEventListener('dragenter', this.handleWindowDragEnter);
+    window.removeEventListener('dragover', this.handleWindowDragOver);
+    window.removeEventListener('dragleave', this.handleWindowDragLeave);
+    window.removeEventListener('drop', this.handleWindowDrop);
+    window.removeEventListener('blur', this.handleWindowDragReset);
+    window.removeEventListener('keydown', this.handleWindowDragKeyDown);
     this.detachMidiInputs();
     if (this.midiAccess) {
       this.midiAccess.onstatechange = null;
     }
+    this.demoPlayToken += 1;
     this.demoPlayer.stop();
     this.builtinSynth.dispose();
   }
@@ -470,7 +517,10 @@ class App extends React.Component {
     const file = e.target.files && e.target.files[0];
     e.target.value = '';
     if (!file) return;
+    await this.importSysexFile(file);
+  };
 
+  importSysexFile = async (file) => {
     let parsed;
     try {
       const buffer = await file.arrayBuffer();
@@ -521,9 +571,112 @@ class App extends React.Component {
     });
   };
 
+  hasFilesDrag = (e) => {
+    const dt = e.dataTransfer;
+    if (!dt || !dt.types) return false;
+    return Array.from(dt.types).includes('Files');
+  };
+
+  handleWindowDragEnter = (e) => {
+    if (!this.hasFilesDrag(e)) return;
+    e.preventDefault();
+    this.dragDepth += 1;
+    if (!this.state.isDragOver) {
+      this.setState({ isDragOver: true });
+    }
+  };
+
+  handleWindowDragOver = (e) => {
+    if (!this.hasFilesDrag(e)) return;
+    e.preventDefault();
+    if (e.dataTransfer) {
+      e.dataTransfer.dropEffect = 'copy';
+    }
+  };
+
+  handleWindowDragLeave = (e) => {
+    if (!this.hasFilesDrag(e)) return;
+    this.dragDepth = Math.max(0, this.dragDepth - 1);
+    if (this.dragDepth === 0 && this.state.isDragOver) {
+      this.setState({ isDragOver: false });
+    }
+  };
+
+  handleWindowDragReset = () => {
+    this.dragDepth = 0;
+    if (this.state.isDragOver) {
+      this.setState({ isDragOver: false });
+    }
+  };
+
+  handleWindowDragKeyDown = (e) => {
+    if (e.key === 'Escape' && this.state.isDragOver) {
+      this.handleWindowDragReset();
+    }
+  };
+
+  handleWindowDrop = async (e) => {
+    if (!this.hasFilesDrag(e)) return;
+    e.preventDefault();
+    this.dragDepth = 0;
+    if (this.state.isDragOver) {
+      this.setState({ isDragOver: false });
+    }
+
+    const files = e.dataTransfer && e.dataTransfer.files;
+    if (!files || files.length === 0) return;
+
+    const file = files[0];
+    const name = file.name || '';
+    if (/\.syx$/i.test(name)) {
+      await this.importSysexFile(file);
+    } else if (/\.(mid|midi)$/i.test(name)) {
+      await this.handleDroppedMidiFile(file);
+    } else {
+      this.setState({
+        statusMessage: `Unsupported file "${name || 'drop'}". Drop a .mid or .syx file.`,
+        statusIsError: true,
+      });
+    }
+  };
+
+  handleDroppedMidiFile = async (file) => {
+    try {
+      const buffer = await file.arrayBuffer();
+      const events = parseMidiArrayBuffer(buffer);
+      const hasNotes = events.some((ev) => ev.subtype === 0x9 && (ev.param2 || 0) > 0);
+      if (!hasNotes) {
+        throw new Error('MIDI file contains no playable notes.');
+      }
+
+      const isMultitimbral = detectMultitimbral(events);
+      const name = formatDroppedMidiName(file.name);
+      const droppedDemoSong = { name, buffer, isMultitimbral };
+
+      this.setState(
+        {
+          droppedDemoSong,
+          demoSongId: DROPPED_DEMO_SONG_ID,
+          statusMessage: `Playing "${name}" (${isMultitimbral ? 'Multitimbral' : 'Solo'}).`,
+          statusIsError: false,
+        },
+        () => {
+          this.startDemoSong(DROPPED_DEMO_SONG_ID, droppedDemoSong);
+        }
+      );
+    } catch (err) {
+      this.setState({
+        statusMessage: `MIDI load failed: ${err.message}`,
+        statusIsError: true,
+      });
+    }
+  };
+
   updateMidiOutput = (midiOutputId) => {
+    this.demoPlayToken += 1;
     const wasPlaying = this.demoPlayer.stop();
-    if (wasPlaying) {
+    this.builtinSynth.setMultitimbral(false);
+    if (wasPlaying || this.state.demoPlaying) {
       this.demoNoteCounts.clear();
       this.setState({ demoPlaying: false, demoActiveNotes: new Set() });
     }
@@ -536,11 +689,17 @@ class App extends React.Component {
     this.setState({ midiOutputId: resolvedId });
 
     if (isBuiltin) {
-      this.demoPlayer.setTarget(this.builtinSynth, { singleTimbre: true });
+      this.demoPlayer.setTarget(this.builtinSynth, {
+        filterDrums: true,
+        allowProgramChange: false,
+      });
       this.builtinSynth.setLayout(this.state.layoutKey, this.state.workingValues);
     } else {
       this.builtinSynth.panic();
-      this.demoPlayer.setTarget(output, { singleTimbre: false });
+      this.demoPlayer.setTarget(output, {
+        filterDrums: false,
+        allowProgramChange: true,
+      });
       this.sendCurrentSysex(this.state.layoutKey, this.state.workingValues, true, output);
     }
   };
@@ -577,9 +736,19 @@ class App extends React.Component {
     const data = event.data;
     if (!data || data.length === 0) return;
 
-    this.builtinSynth.send(data);
+    // Route live MIDI controller input to LIVE_USER_CHANNEL (ch 15) so it always plays
+    // the live editor patch even while a multitimbral demo song occupies channels 0..14.
+    const status = data[0];
+    if (status >= 0x80 && status <= 0xef) {
+      const rerouted = new Uint8Array(data.length);
+      rerouted[0] = (status & 0xf0) | LIVE_USER_CHANNEL;
+      for (let i = 1; i < data.length; i++) rerouted[i] = data[i];
+      this.builtinSynth.send(rerouted);
+    } else {
+      this.builtinSynth.send(data);
+    }
 
-    const statusType = data[0] & 0xf0;
+    const statusType = status & 0xf0;
     const note = data[1];
     const vel = data[2] || 0;
     if (statusType === 0x90 && vel > 0) {
@@ -655,59 +824,144 @@ class App extends React.Component {
   };
 
   handleDemoEnded = () => {
+    this.builtinSynth.setMultitimbral(false);
     this.demoNoteCounts.clear();
     this.setState({ demoPlaying: false, demoActiveNotes: new Set() });
   };
 
-  toggleDemo = async () => {
-    if (this.demoPlayer.isPlaying()) {
-      this.demoPlayer.stop();
-      this.demoNoteCounts.clear();
-      this.setState({ demoPlaying: false, demoActiveNotes: new Set() });
-      return;
+  resolveSelectedDemoSong = (
+    songId = this.state.demoSongId,
+    droppedSong = this.state.droppedDemoSong
+  ) => {
+    if (songId === DROPPED_DEMO_SONG_ID && droppedSong) {
+      return {
+        id: DROPPED_DEMO_SONG_ID,
+        name: droppedSong.name,
+        mode: droppedSong.isMultitimbral ? 'multitimbral' : 'solo',
+        buffer: droppedSong.buffer,
+      };
     }
+    return getDemoSong(songId);
+  };
+
+  fetchDemoSongBuffer = async (song) => {
+    if (song.buffer) return song.buffer;
+    if (!this.demoBufferCache.has(song.url)) {
+      const promise = fetch(song.url)
+        .then((res) => {
+          if (!res.ok) throw new Error(`Failed to fetch demo MIDI (${res.status})`);
+          return res.arrayBuffer();
+        })
+        .catch((err) => {
+          this.demoBufferCache.delete(song.url);
+          throw err;
+        });
+      this.demoBufferCache.set(song.url, promise);
+    }
+    return this.demoBufferCache.get(song.url);
+  };
+
+  stopDemoPlayback = () => {
+    this.demoPlayToken += 1;
+    this.demoPlayer.stop();
+    this.builtinSynth.setMultitimbral(false);
+    this.demoNoteCounts.clear();
+    this.setState({ demoPlaying: false, demoActiveNotes: new Set() });
+  };
+
+  startDemoSong = async (songId = this.state.demoSongId, droppedOverride = undefined) => {
+    const dropped =
+      droppedOverride !== undefined ? droppedOverride : this.state.droppedDemoSong;
+    const song = this.resolveSelectedDemoSong(songId, dropped);
+    const playToken = ++this.demoPlayToken;
+
+    this.demoPlayer.stop();
+    this.demoNoteCounts.clear();
 
     try {
       const useBuiltin = this.isBuiltinSynthActive();
       if (useBuiltin) {
         await this.builtinSynth.ensureStarted();
-        this.demoPlayer.setTarget(this.builtinSynth, { singleTimbre: true });
+        if (playToken !== this.demoPlayToken) return false;
+        const isMulti = song.mode === 'multitimbral';
+        this.builtinSynth.setMultitimbral(isMulti);
+        this.demoPlayer.setTarget(this.builtinSynth, {
+          filterDrums: true,
+          allowProgramChange: isMulti,
+        });
       } else {
         const output = this.getMidiOutput();
         if (!output) {
           this.setState({
             statusMessage: 'No active MIDI device selected.',
             statusIsError: true,
+            demoPlaying: false,
+            demoActiveNotes: new Set(),
           });
-          return;
+          return false;
         }
-        this.demoPlayer.setTarget(output, { singleTimbre: false });
-      }
-
-      if (!this.demoBufferPromise) {
-        this.demoBufferPromise = fetch(DEMO_MIDI_URL).then((res) => {
-          if (!res.ok) throw new Error(`Failed to fetch demo MIDI (${res.status})`);
-          return res.arrayBuffer();
+        this.demoPlayer.setTarget(output, {
+          filterDrums: false,
+          allowProgramChange: true,
         });
       }
-      const data = await this.demoBufferPromise;
+
+      const data = await this.fetchDemoSongBuffer(song);
+      if (playToken !== this.demoPlayToken) return false;
+
       this.demoPlayer.load(data);
       if (this.demoPlayer.play()) {
-        this.setState({ demoPlaying: true });
+        this.setState({
+          demoPlaying: true,
+          demoActiveNotes: new Set(this.demoNoteCounts.keys()),
+        });
+        return true;
       }
+
+      this.builtinSynth.setMultitimbral(false);
+      this.setState({ demoPlaying: false, demoActiveNotes: new Set() });
+      return false;
     } catch (err) {
-      this.demoBufferPromise = null;
+      if (playToken !== this.demoPlayToken) return false;
+      this.builtinSynth.setMultitimbral(false);
       this.setState({
         statusMessage: `Demo playback failed: ${err.message}`,
         statusIsError: true,
         demoPlaying: false,
+        demoActiveNotes: new Set(),
       });
+      return false;
     }
+  };
+
+  toggleDemo = async () => {
+    if (this.demoPlayer.isPlaying() || this.state.demoPlaying) {
+      this.stopDemoPlayback();
+      return;
+    }
+    await this.startDemoSong();
+  };
+
+  handleDemoSongChange = (e) => {
+    const nextSongId = e.target.value;
+    if (nextSongId !== DROPPED_DEMO_SONG_ID) {
+      try {
+        localStorage.setItem(DEMO_SONG_ID_KEY, nextSongId);
+      } catch {
+        // Ignore storage failures
+      }
+    }
+    const wasPlaying = this.demoPlayer.isPlaying() || this.state.demoPlaying;
+    this.setState({ demoSongId: nextSongId }, () => {
+      if (wasPlaying) {
+        this.startDemoSong(nextSongId);
+      }
+    });
   };
 
   handleKeyboardNoteOn = (note, velocity = 105) => {
     if (this.isBuiltinSynthActive()) {
-      this.builtinSynth.noteOn(note, velocity, 0);
+      this.builtinSynth.noteOn(note, velocity, LIVE_USER_CHANNEL);
     } else {
       const output = this.getMidiOutput();
       if (output) output.send([0x90, note & 0x7f, velocity & 0x7f]);
@@ -716,7 +970,7 @@ class App extends React.Component {
 
   handleKeyboardNoteOff = (note) => {
     if (this.isBuiltinSynthActive()) {
-      this.builtinSynth.noteOff(note, 0);
+      this.builtinSynth.noteOff(note, LIVE_USER_CHANNEL);
     } else {
       const output = this.getMidiOutput();
       if (output) output.send([0x80, note & 0x7f, 0]);
@@ -726,7 +980,7 @@ class App extends React.Component {
   handleKeyboardSustain = (on) => {
     const val = on ? 127 : 0;
     if (this.isBuiltinSynthActive()) {
-      this.builtinSynth.controlChange(64, val, 0);
+      this.builtinSynth.controlChange(64, val, LIVE_USER_CHANNEL);
     } else {
       const output = this.getMidiOutput();
       if (output) output.send([0xb0, 64, val]);
@@ -777,6 +1031,9 @@ class App extends React.Component {
       statusIsError,
       confirmDialog,
       demoPlaying,
+      demoSongId,
+      droppedDemoSong,
+      isDragOver,
       demoActiveNotes,
       externalActiveNotes,
     } = this.state;
@@ -899,6 +1156,41 @@ class App extends React.Component {
                 onChange={this.handleImportFileChange}
               />
             </p>
+            <p className="demo-row">
+              <label htmlFor="demoSong">Demo Song:{' '}</label>
+              <select id="demoSong" value={demoSongId} onChange={this.handleDemoSongChange}>
+                <optgroup label="Multitimbral">
+                  {DEMO_SONGS.filter((song) => song.mode === 'multitimbral').map((song) => (
+                    <option key={song.id} value={song.id}>
+                      {song.name}
+                    </option>
+                  ))}
+                </optgroup>
+                <optgroup label="Solo (Live Patch)">
+                  {DEMO_SONGS.filter((song) => song.mode === 'solo').map((song) => (
+                    <option key={song.id} value={song.id}>
+                      {song.name}
+                    </option>
+                  ))}
+                </optgroup>
+                {droppedDemoSong && (
+                  <optgroup label="Dropped">
+                    <option value={DROPPED_DEMO_SONG_ID}>
+                      {droppedDemoSong.name} ({droppedDemoSong.isMultitimbral ? 'Multi' : 'Solo'})
+                    </option>
+                  </optgroup>
+                )}
+              </select>{' '}
+              <button
+                type="button"
+                className={`box-button ${demoPlaying ? '' : 'yellow'}`.trim()}
+                onClick={this.toggleDemo}
+                aria-pressed={demoPlaying}
+              >
+                {demoPlaying ? 'Stop' : 'Play'}
+              </button>
+              <span className="demo-drop-hint">or drop .mid / .syx</span>
+            </p>
             <p
               role="status"
               aria-live="polite"
@@ -928,6 +1220,16 @@ class App extends React.Component {
           onAllNotesOff={this.handleKeyboardAllNotesOff}
         />
         <ConfirmDialog config={confirmDialog} onResult={this.handleDialogResult} />
+        {isDragOver && (
+          <div className="midi-drop-overlay" aria-hidden="true">
+            <div className="midi-drop-overlay-box">
+              <div className="midi-drop-overlay-title">Drop .mid to play or .syx to import</div>
+              <div className="midi-drop-overlay-sub">
+                MIDI files trim leading silence and auto-detect multitimbral voices
+              </div>
+            </div>
+          </div>
+        )}
       </div>
     );
   }
