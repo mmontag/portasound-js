@@ -1183,7 +1183,7 @@ class App extends React.Component {
               </select>{' '}
               <button
                 type="button"
-                className={`box-button ${demoPlaying ? '' : 'yellow'}`.trim()}
+                className="box-button yellow"
                 onClick={this.toggleDemo}
                 aria-pressed={demoPlaying}
               >
