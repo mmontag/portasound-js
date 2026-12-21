@@ -38,6 +38,7 @@ class App extends React.Component {
     this.midiPlayer = new MIDIPlayer(); // Init with null player
     this.fileInputRef = React.createRef();
     this.demoPlaying = false;
+    this.statusTimer = null;
 
     const { store, migratedCount, error } = loadStore();
     const layoutKey = store.activeLayout;
@@ -76,7 +77,37 @@ class App extends React.Component {
           console.warn('WebMIDI access unavailable:', err);
         });
     }
+    this.scheduleStatusClear();
   }
+
+  componentDidUpdate(prevProps, prevState) {
+    if (
+      prevState.statusMessage !== this.state.statusMessage ||
+      prevState.statusIsError !== this.state.statusIsError
+    ) {
+      this.scheduleStatusClear();
+    }
+  }
+
+  componentWillUnmount() {
+    if (this.statusTimer) {
+      clearTimeout(this.statusTimer);
+      this.statusTimer = null;
+    }
+  }
+
+  scheduleStatusClear = () => {
+    if (this.statusTimer) {
+      clearTimeout(this.statusTimer);
+      this.statusTimer = null;
+    }
+    if (this.state.statusMessage && !this.state.statusIsError) {
+      this.statusTimer = setTimeout(() => {
+        this.statusTimer = null;
+        this.setState({ statusMessage: '' });
+      }, 3000);
+    }
+  };
 
   getActivePresetId = (state = this.state) => {
     return state.activePresetByLayout[state.layoutKey] || INIT_PRESET_ID;
