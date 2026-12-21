@@ -150,6 +150,7 @@ h3.label {
 }
 
 .ticks {
+  position: relative;
   display: flex;
   justify-content: space-between;
   margin-left: calc(var(--range-thumb-width) - 8px);
@@ -162,6 +163,23 @@ h3.label {
   display: block;
   position: relative;
   background: #bbb;
+}
+
+.slider-value-bubble {
+  position: absolute;
+  top: 50%;
+  transform: translate(-50%, -50%) rotate(90deg);
+  width: var(--tick-height);
+  padding: 2px 0;
+  background: var(--bg);
+  color: #fff;
+  font-size: 10px;
+  line-height: 12px;
+  text-align: center;
+  white-space: nowrap;
+  pointer-events: none;
+  user-select: none;
+  z-index: 2;
 }
 
 .button-column {
