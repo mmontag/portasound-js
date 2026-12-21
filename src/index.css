@@ -1,7 +1,7 @@
 @import url("pss-range.css");
 
 :root {
-  --cyan: #20c8a9;
+  --cyan: #00bba2;
   --yellow: #dac20c;
   --tick-height: 20px;
   --range-height: 64px;
@@ -59,12 +59,24 @@ header img {
 }
 
 input, select { border-radius: 1px; }
-input:focus, select:focus, button:focus {
-  outline-offset: 1px;
-  outline: 2px solid #20c8a957;
+input:focus-visible, select:focus-visible, button:focus-visible {
+  outline-offset: 2px;
+  outline: 2px solid var(--cyan);
 }
-.button-container button:focus {
+.button-container button:focus-visible {
   outline-offset: 5px;
+}
+
+.visually-hidden:where(:not(:focus-within, :active)) {
+  position: absolute !important;
+  clip-path: inset(50%) !important;
+  overflow: hidden !important;
+  width: 1px !important;
+  height: 1px !important;
+  margin: -1px !important;
+  padding: 0 !important;
+  border: 0 !important;
+  white-space: nowrap !important;
 }
 
 .param-group {
@@ -189,20 +201,43 @@ button.box-button {
   text-transform: uppercase;
   color: white;
   font-size: 9.5px;
+  font-weight: 600;
+  letter-spacing: 0.03em;
   border: 0;
-  padding: 2px 3px;
+  padding: 2px 8px;
   border-radius: 2px;
   box-shadow: inset 0 -3px #0006, 0 1px 0 #0008;
   height: 28px;
+  min-width: 60px;
   box-sizing: border-box;
   display: inline-flex;
-  width: 64px;
+  align-items: center;
+  justify-content: center;
   vertical-align: middle;
-  margin: 0 4px;
+  cursor: pointer;
 }
-button.box-button:active {
-  padding: 5px 3px 2px;
+button.box-button:active:not(:disabled) {
+  padding: 5px 8px 2px;
   box-shadow: inset 0 3px var(--bg), 0 1px 0 #0008;
+}
+button.box-button:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+button.box-button.neutral {
+  background-color: #555;
+}
+button.box-button.neutral:active:not(:disabled) {
+  background-color: #444;
+}
+button.box-button.yellow {
+  color: #1a1a1a;
+}
+button.box-button.danger {
+  background-color: #b83b3b;
+}
+button.box-button.dirty {
+  box-shadow: inset 0 -3px #0006, 0 0 0 1px #ff9a9a, 0 1px 0 #0008;
 }
 
 .button-container button {
@@ -228,10 +263,10 @@ button.yellow:active {
   background-color: #9b8a0a;
 }
 button.cyan {
-  background-color: #20c8a9;
+  background-color: var(--cyan);
 }
-button.cyan:active {
-  background-color: #1a9f86;
+button.cyan:active:not(:disabled) {
+  background-color: #00927e;
 }
 
 
@@ -246,6 +281,77 @@ header, .app-settings {
   display: inline-block;
   color: #aaaaaa;
   font-size: 14px;
+}
+.preset-actions {
+  display: flex;
+  align-items: center;
+  margin: 6px 0 4px;
+}
+.preset-actions-spacer {
+  width: 140px;
+  flex-shrink: 0;
+}
+.preset-actions-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+.preset-actions-divider {
+  width: 1px;
+  height: 20px;
+  background: var(--lighter);
+  margin: 0 2px;
+}
+.app-settings .preset-status {
+  margin: 4px 0 0 140px;
+  min-height: 18px;
+  font-size: 12px;
+  color: var(--cyan);
+}
+.app-settings .preset-status.error {
+  color: #ff7b7b;
+}
+
+dialog.confirm-dialog {
+  background: var(--bg);
+  color: var(--text);
+  border: 1px solid var(--lighter);
+  border-radius: 3px;
+  padding: 18px 20px;
+  max-width: 420px;
+  width: calc(100% - 32px);
+  box-shadow: 0 10px 30px #000a;
+}
+dialog.confirm-dialog[open] {
+  display: block;
+}
+dialog.confirm-dialog:modal {
+  overscroll-behavior: contain;
+}
+dialog.confirm-dialog::backdrop {
+  background: #000a;
+  overflow: hidden;
+  overscroll-behavior: contain;
+}
+dialog.confirm-dialog h1 {
+  margin: 0 0 8px;
+  font-size: 14px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: #eee;
+}
+.confirm-dialog-message {
+  margin: 0 0 16px;
+  font-size: 13px;
+  line-height: 1.45;
+  color: var(--text);
+}
+.confirm-dialog-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
 }
 
 .algorithms {
