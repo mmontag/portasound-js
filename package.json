@@ -5,6 +5,7 @@
   "scripts": {
     "dev": "vite",
     "build": "vite build",
+    "build:wasm": "source ~/src/emsdk/emsdk_env.sh && node scripts/build-ymfm.mjs",
     "serve": "vite preview",
     "test": "node --test"
   },
