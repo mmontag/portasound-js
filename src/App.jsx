@@ -197,6 +197,7 @@ class App extends React.Component {
   };
 
   handleSavePreset = () => {
+    if (!this.isDirty()) return;
     this.saveCurrentPreset();
   };
 
@@ -228,6 +229,7 @@ class App extends React.Component {
   };
 
   handleRevertPreset = () => {
+    if (!this.isDirty()) return;
     const { layoutKey } = this.state;
     const saved = this.getSavedPreset();
     const nextName = saved ? saved.name : INIT_PRESET_NAME;
@@ -240,20 +242,6 @@ class App extends React.Component {
       statusIsError: false,
     });
     this.sendCurrentSysex(layoutKey, nextValues, true);
-  };
-
-  handleInitPreset = () => {
-    const { layoutKey } = this.state;
-    const defaults = getDefaultValues(layoutKey);
-    const activeId = this.getActivePresetId();
-
-    this.setState({
-      workingName: activeId === INIT_PRESET_ID ? INIT_PRESET_NAME : this.state.workingName,
-      workingValues: defaults,
-      statusMessage: 'Loaded Init parameters.',
-      statusIsError: false,
-    });
-    this.sendCurrentSysex(layoutKey, defaults, true);
   };
 
   handleDeletePreset = () => {
@@ -644,7 +632,6 @@ class App extends React.Component {
                   type="button"
                   className="box-button"
                   onClick={this.handleSavePreset}
-                  disabled={!dirty}
                 >
                   Save
                 </button>
@@ -659,20 +646,12 @@ class App extends React.Component {
                   type="button"
                   className="box-button neutral"
                   onClick={this.handleRevertPreset}
-                  disabled={!dirty}
                 >
                   Revert
                 </button>
                 <button
                   type="button"
-                  className="box-button yellow"
-                  onClick={this.handleInitPreset}
-                >
-                  Init
-                </button>
-                <button
-                  type="button"
-                  className="box-button danger"
+                  className="box-button"
                   onClick={this.handleDeletePreset}
                   disabled={isFactoryInit}
                 >
@@ -684,14 +663,14 @@ class App extends React.Component {
                   className="box-button neutral"
                   onClick={this.handleExportSysex}
                 >
-                  Export .syx
+                  Export syx
                 </button>
                 <button
                   type="button"
                   className="box-button neutral"
                   onClick={this.handleImportClick}
                 >
-                  Import .syx
+                  Import syx
                 </button>
                 <input
                   ref={this.fileInputRef}

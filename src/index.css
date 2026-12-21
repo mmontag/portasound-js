@@ -228,9 +228,6 @@ button.box-button.neutral {
 button.box-button.neutral:active:not(:disabled) {
   background-color: #555;
 }
-button.box-button.danger {
-  background-color: #b83b3b;
-}
 
 .button-container button {
   margin: 4px;
