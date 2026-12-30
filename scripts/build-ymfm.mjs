@@ -89,6 +89,8 @@ const exportedFunctions = [
   '_synth_set_symphonic_depth',
   '_synth_set_unison',
   '_synth_set_unison_detune',
+  '_synth_set_portamento',
+  '_synth_set_portamento_time',
   '_synth_note_on',
   '_synth_note_off',
   '_synth_control_change',

@@ -85,6 +85,16 @@ void synth_set_unison_detune(uint32_t cents)
 	g_engine.setUnisonDetune(static_cast<uint8_t>(cents & 0xFF));
 }
 
+void synth_set_portamento(uint32_t enabled)
+{
+	g_engine.setPortamento(enabled != 0);
+}
+
+void synth_set_portamento_time(uint32_t value)
+{
+	g_engine.setPortamentoTime(static_cast<uint8_t>(value & 0xFF));
+}
+
 void synth_note_on(uint32_t midi_ch, uint32_t note, uint32_t velocity)
 {
 	g_engine.noteOn(static_cast<uint8_t>(midi_ch), static_cast<uint8_t>(note), static_cast<uint8_t>(velocity));

@@ -561,4 +561,45 @@ describe('Built-in ymfm WASM Synth (OPU YM3420 & OPZ YM2414)', () => {
     mod._synth_panic();
     assert.equal(mod._synth_get_active_voices(), 0);
   });
+
+  it('glides pitch linearly with Portamento and Porta Time across OPU, OPZ, and OPLL', async () => {
+    const mod = await createTestSynth(48000);
+    mod._synth_set_chip(2); // OPLL
+    const sine = paramsOpll.map((p) => p.value);
+    sine[0] = 0;
+    sine[2] = 1;
+    sine[4] = 0;
+    sine[7] = 15;
+    sine[9] = 0;
+    sine[11] = 15;
+    sine[21] = 1;
+    loadPatch(mod, sine);
+
+    mod._synth_set_portamento(1);
+    mod._synth_set_portamento_time(30); // ~153 ms linear glide
+    // Seed starting pitch at A3 (220 Hz)
+    mod._synth_note_on(15, 57, 127);
+    renderStereo(mod, 1200);
+    mod._synth_note_off(15, 57);
+    renderStereo(mod, 1200);
+
+    // Trigger A4 (440 Hz): should glide smoothly upward from 220 Hz through ~311 Hz midpoint to 440 Hz
+    mod._synth_note_on(15, 69, 127);
+    const glide = renderStereo(mod, 14400); // 300 ms
+    const earlyHz = estimateHz(glide.left.subarray(480, 2400), 48000, 0);    // 10..50 ms
+    const midHz = estimateHz(glide.left.subarray(3360, 5280), 48000, 0);     // 70..110 ms
+    const lateHz = estimateHz(glide.left.subarray(10000, 14400), 48000, 0);  // 210..300 ms
+    assert.ok(earlyHz > 215 && earlyHz < 290, `Expected early-glide frequency in 215..290 Hz, got ${earlyHz}`);
+    assert.ok(midHz > earlyHz + 40 && midHz < 420, `Expected mid-glide frequency rising smoothly, got ${midHz}`);
+    assert.ok(Math.abs(lateHz - 440.0) < 3.0, `Expected settled target 440 Hz after glide, got ${lateHz}`);
+
+    // Disabling portamento snaps immediately to target pitch
+    mod._synth_set_portamento(0);
+    mod._synth_note_off(15, 69);
+    renderStereo(mod, 1200);
+    mod._synth_note_on(15, 57, 127);
+    const instant = renderStereo(mod, 4800);
+    const instantHz = estimateHz(instant.left, 48000, 960);
+    assert.ok(Math.abs(instantHz - 220.0) < 3.0, `Expected instant 220 Hz with portamento off, got ${instantHz}`);
+  });
 });

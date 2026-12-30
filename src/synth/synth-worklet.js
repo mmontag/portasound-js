@@ -122,6 +122,12 @@ class YmfmSynthProcessor extends AudioWorkletProcessor {
       case 'setUnisonDetune':
         mod._synth_set_unison_detune(msg.cents & 0xff);
         break;
+      case 'setPortamento':
+        mod._synth_set_portamento(msg.enabled ? 1 : 0);
+        break;
+      case 'setPortamentoTime':
+        mod._synth_set_portamento_time(msg.value & 0xff);
+        break;
       case 'noteOn':
         mod._synth_note_on(msg.channel & 0x0f, msg.note & 0x7f, msg.velocity & 0x7f);
         break;

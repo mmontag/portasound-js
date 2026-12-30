@@ -441,7 +441,9 @@ FmSynthEngine::FmSynthEngine()
 	  m_currL(0.0f),
 	  m_currR(0.0f),
 	  m_unisonEnabled(false),
-	  m_unisonDetuneCents(5)
+	  m_unisonDetuneCents(5),
+	  m_portamentoEnabled(false),
+	  m_portamentoTimeParam(25)
 {
 	initDefaultPatches();
 	reset();
@@ -968,6 +970,40 @@ void FmSynthEngine::setUnisonDetune(uint8_t cents)
 			v.pending.detuneCents = (v.pending.panOffset < 0.0f) ? -detune : +detune;
 		}
 	}
+}
+
+void FmSynthEngine::setPortamento(bool enabled)
+{
+	m_portamentoEnabled = enabled;
+	if (!enabled)
+	{
+		uint32_t n = maxVoices();
+		for (uint32_t i = 0; i < n; i++)
+		{
+			auto &v = m_voices[i];
+			if (v.state != VoiceState::Free && v.glideSemitones != 0.0f)
+			{
+				v.glideSemitones = 0.0f;
+				v.glideStepPerMs = 0.0f;
+				updateVoicePitch(i);
+			}
+			v.pending.glideSemitones = 0.0f;
+			v.pending.glideStepPerMs = 0.0f;
+		}
+	}
+}
+
+void FmSynthEngine::setPortamentoTime(uint8_t value)
+{
+	m_portamentoTimeParam = clampU8(value, 0, 50);
+}
+
+float FmSynthEngine::portamentoTimeMs() const
+{
+	if (m_portamentoTimeParam == 0)
+		return 0.0f;
+	// Smooth log curve: 1 -> 5.6 ms, 25 -> 86.6 ms (default), 50 -> 1500 ms
+	return static_cast<float>(5.0 * std::pow(300.0, static_cast<double>(m_portamentoTimeParam) / 50.0));
 }
 
 void FmSynthEngine::applyFullPatchToChip()
@@ -1585,7 +1621,7 @@ void FmSynthEngine::updateVoicePitch(uint32_t slot_idx)
 {
 	auto &v = m_voices[slot_idx];
 	const auto &mc = m_midiChannels[v.midiChannel & 0x0F];
-	float bend_semis = (static_cast<float>(mc.pitchBend) / 8192.0f) * mc.bendRangeSemitones;
+	float bend_semis = (static_cast<float>(mc.pitchBend) / 8192.0f) * mc.bendRangeSemitones + v.glideSemitones;
 
 	if (m_activeChip == CHIP_OPLL)
 	{
@@ -1810,7 +1846,8 @@ void FmSynthEngine::dampVoiceSlot(uint32_t slot_idx)
 }
 
 void FmSynthEngine::startVoiceImmediate(uint32_t slot_idx, uint8_t midi_ch, uint8_t note, uint8_t velocity,
-                                        float detune_cents, float pan_offset, uint8_t opll_layer)
+                                        float detune_cents, float pan_offset, uint8_t opll_layer,
+                                        float glide_semitones, float glide_step_per_ms)
 {
 	auto &v = m_voices[slot_idx];
 	int16_t prog = m_midiChannels[midi_ch & 0x0F].program;
@@ -1826,6 +1863,8 @@ void FmSynthEngine::startVoiceImmediate(uint32_t slot_idx, uint8_t midi_ch, uint
 	v.sostenutoHeld = false;
 	v.detuneCents = detune_cents;
 	v.panOffset = pan_offset;
+	v.glideSemitones = glide_semitones;
+	v.glideStepPerMs = glide_step_per_ms;
 	v.opllLayer = opll_layer;
 	v.pending.valid = false;
 
@@ -1850,7 +1889,7 @@ void FmSynthEngine::startVoiceImmediate(uint32_t slot_idx, uint8_t midi_ch, uint
 			v.opllFxId = (fx_param >= 1 && fx_param <= 24) ? static_cast<int8_t>(fx_param - 1) : -1;
 		}
 
-		float bend_semis = (static_cast<float>(mc.pitchBend) / 8192.0f) * mc.bendRangeSemitones;
+		float bend_semis = (static_cast<float>(mc.pitchBend) / 8192.0f) * mc.bendRangeSemitones + v.glideSemitones;
 		v.opllBasePitch12 = encodeOpllPitch12(note, mc.voiceTranspose, bend_semis, detune_cents);
 		opllFxInitSlot(slot_idx);
 		v.loadedProgram = prog;
@@ -1896,14 +1935,16 @@ void FmSynthEngine::startVoiceImmediate(uint32_t slot_idx, uint8_t midi_ch, uint
 }
 
 void FmSynthEngine::triggerVoiceSlot(uint32_t slot_idx, uint8_t midi_ch, uint8_t note, uint8_t velocity,
-                                     float detune_cents, float pan_offset, uint8_t opll_layer)
+                                     float detune_cents, float pan_offset, uint8_t opll_layer,
+                                     float glide_semitones, float glide_step_per_ms)
 {
 	auto &v = m_voices[slot_idx];
 	bool hw_active = isSlotHwActive(slot_idx);
 
 	if (v.state == VoiceState::Free && !hw_active)
 	{
-		startVoiceImmediate(slot_idx, midi_ch, note, velocity, detune_cents, pan_offset, opll_layer);
+		startVoiceImmediate(slot_idx, midi_ch, note, velocity, detune_cents, pan_offset, opll_layer,
+		                    glide_semitones, glide_step_per_ms);
 		return;
 	}
 
@@ -1917,6 +1958,8 @@ void FmSynthEngine::triggerVoiceSlot(uint32_t slot_idx, uint8_t midi_ch, uint8_t
 	v.pending.detuneCents = detune_cents;
 	v.pending.panOffset = pan_offset;
 	v.pending.opllLayer = opll_layer;
+	v.pending.glideSemitones = glide_semitones;
+	v.pending.glideStepPerMs = glide_step_per_ms;
 	dampVoiceSlot(slot_idx);
 }
 
@@ -2065,7 +2108,8 @@ void FmSynthEngine::tickFirmware()
 				if (v.pending.valid)
 				{
 					PendingNote p = v.pending;
-					startVoiceImmediate(i, p.midiChannel, p.midiNote, p.velocity, p.detuneCents, p.panOffset, p.opllLayer);
+					startVoiceImmediate(i, p.midiChannel, p.midiNote, p.velocity, p.detuneCents, p.panOffset, p.opllLayer,
+					                    p.glideSemitones, p.glideStepPerMs);
 				}
 				else
 				{
@@ -2073,15 +2117,39 @@ void FmSynthEngine::tickFirmware()
 				}
 			}
 		}
-		else if (v.state == VoiceState::Releasing)
+		else
 		{
-			v.releaseTicks++;
-			bool hw_active = isSlotHwActive(i);
-
-			if (!hw_active && v.releaseTicks >= 4)
+			// Linear portamento glide (1 ms firmware tick)
+			if (v.glideSemitones != 0.0f)
 			{
-				v.opllFxFlags = 0;
-				v.state = VoiceState::Free;
+				if (!m_portamentoEnabled || v.glideStepPerMs <= 0.0f)
+				{
+					v.glideSemitones = 0.0f;
+					v.glideStepPerMs = 0.0f;
+				}
+				else if (v.glideSemitones > 0.0f)
+				{
+					v.glideSemitones = std::max(0.0f, v.glideSemitones - v.glideStepPerMs);
+				}
+				else
+				{
+					v.glideSemitones = std::min(0.0f, v.glideSemitones + v.glideStepPerMs);
+				}
+				updateVoicePitch(i);
+			}
+
+			if (v.state == VoiceState::Releasing)
+			{
+				v.releaseTicks++;
+				bool hw_active = isSlotHwActive(i);
+
+				if (!hw_active && v.releaseTicks >= 4)
+				{
+					v.opllFxFlags = 0;
+					v.glideSemitones = 0.0f;
+					v.glideStepPerMs = 0.0f;
+					v.state = VoiceState::Free;
+				}
 			}
 		}
 	}
@@ -2123,6 +2191,40 @@ void FmSynthEngine::noteOn(uint8_t midi_ch, uint8_t note, uint8_t velocity)
 	bool any_active_before = (getActiveVoiceCount() > 0);
 	auto &mc = m_midiChannels[midi_ch];
 
+	// Compute linear portamento start pitch & per-ms step for live editor notes
+	float porta_glide = 0.0f;
+	float porta_step = 0.0f;
+	if (m_portamentoEnabled && isChannelLivePatch(midi_ch))
+	{
+		float time_ms = portamentoTimeMs();
+		if (time_ms > 0.5f)
+		{
+			float from_pitch = mc.lastPitchSemitones;
+			uint32_t best_age = 0xFFFFFFFFu;
+			uint32_t n = maxVoices();
+			for (uint32_t i = 0; i < n; i++)
+			{
+				const auto &v = m_voices[i];
+				if ((v.state == VoiceState::Active || v.state == VoiceState::Sustained) &&
+				    v.midiChannel == midi_ch && v.voiceProgram < 0 && v.ageTicks < best_age)
+				{
+					best_age = v.ageTicks;
+					from_pitch = static_cast<float>(v.midiNote) + v.glideSemitones;
+				}
+			}
+			if (from_pitch >= 0.0f)
+			{
+				float delta = from_pitch - static_cast<float>(note);
+				if (std::abs(delta) > 0.01f)
+				{
+					porta_glide = delta;
+					porta_step = std::abs(delta) / time_ms;
+				}
+			}
+		}
+	}
+	mc.lastPitchSemitones = static_cast<float>(note);
+
 	// DSR-2000 Mono mode (true legato note stack; live editor voice only)
 	if (isMonoModeForChannel(midi_ch))
 	{
@@ -2162,6 +2264,8 @@ void FmSynthEngine::noteOn(uint8_t midi_ch, uint8_t note, uint8_t velocity)
 			{
 				m_voices[s].midiNote = note;
 				m_voices[s].velocity = velocity;
+				m_voices[s].glideSemitones = porta_glide;
+				m_voices[s].glideStepPerMs = porta_step;
 				updateVoicePitch(s);
 				updateVoiceLevels(s);
 			}
@@ -2170,12 +2274,12 @@ void FmSynthEngine::noteOn(uint8_t midi_ch, uint8_t note, uint8_t velocity)
 
 		if (use_unison)
 		{
-			triggerVoiceSlot(0, midi_ch, note, velocity, -detune, -0.55f);
-			triggerVoiceSlot(1, midi_ch, note, velocity, +detune, +0.55f);
+			triggerVoiceSlot(0, midi_ch, note, velocity, -detune, -0.55f, 0, porta_glide, porta_step);
+			triggerVoiceSlot(1, midi_ch, note, velocity, +detune, +0.55f, 0, porta_glide, porta_step);
 		}
 		else
 		{
-			triggerVoiceSlot(0, midi_ch, note, velocity, 0.0f, 0.0f);
+			triggerVoiceSlot(0, midi_ch, note, velocity, 0.0f, 0.0f, 0, porta_glide, porta_step);
 		}
 		if (!any_active_before)
 			retriggerLfoEnvelope();
@@ -2198,13 +2302,15 @@ void FmSynthEngine::noteOn(uint8_t midi_ch, uint8_t note, uint8_t velocity)
 				if (slot_a >= 0)
 				{
 					used_mask |= (1u << static_cast<uint32_t>(slot_a));
-					triggerVoiceSlot(static_cast<uint32_t>(slot_a), midi_ch, note, velocity, -detune, -0.55f, layer);
+					triggerVoiceSlot(static_cast<uint32_t>(slot_a), midi_ch, note, velocity, -detune, -0.55f, layer,
+					                 porta_glide, porta_step);
 				}
 				int slot_b = allocateVoiceSlot(midi_ch, note, used_mask);
 				if (slot_b >= 0)
 				{
 					used_mask |= (1u << static_cast<uint32_t>(slot_b));
-					triggerVoiceSlot(static_cast<uint32_t>(slot_b), midi_ch, note, velocity, +detune, +0.55f, layer);
+					triggerVoiceSlot(static_cast<uint32_t>(slot_b), midi_ch, note, velocity, +detune, +0.55f, layer,
+					                 porta_glide, porta_step);
 				}
 			}
 			else
@@ -2213,7 +2319,8 @@ void FmSynthEngine::noteOn(uint8_t midi_ch, uint8_t note, uint8_t velocity)
 				if (slot >= 0)
 				{
 					used_mask |= (1u << static_cast<uint32_t>(slot));
-					triggerVoiceSlot(static_cast<uint32_t>(slot), midi_ch, note, velocity, 0.0f, 0.0f, layer);
+					triggerVoiceSlot(static_cast<uint32_t>(slot), midi_ch, note, velocity, 0.0f, 0.0f, layer,
+					                 porta_glide, porta_step);
 				}
 			}
 		}
@@ -2224,17 +2331,20 @@ void FmSynthEngine::noteOn(uint8_t midi_ch, uint8_t note, uint8_t velocity)
 		if (slot_a >= 0)
 		{
 			used_mask |= (1u << static_cast<uint32_t>(slot_a));
-			triggerVoiceSlot(static_cast<uint32_t>(slot_a), midi_ch, note, velocity, -detune, -0.55f);
+			triggerVoiceSlot(static_cast<uint32_t>(slot_a), midi_ch, note, velocity, -detune, -0.55f, 0,
+			                 porta_glide, porta_step);
 		}
 		int slot_b = allocateVoiceSlot(midi_ch, note, used_mask);
 		if (slot_b >= 0)
-			triggerVoiceSlot(static_cast<uint32_t>(slot_b), midi_ch, note, velocity, +detune, +0.55f);
+			triggerVoiceSlot(static_cast<uint32_t>(slot_b), midi_ch, note, velocity, +detune, +0.55f, 0,
+			                 porta_glide, porta_step);
 	}
 	else
 	{
 		int slot = allocateVoiceSlot(midi_ch, note, 0);
 		if (slot >= 0)
-			triggerVoiceSlot(static_cast<uint32_t>(slot), midi_ch, note, velocity, 0.0f, 0.0f, 0);
+			triggerVoiceSlot(static_cast<uint32_t>(slot), midi_ch, note, velocity, 0.0f, 0.0f, 0,
+			                 porta_glide, porta_step);
 	}
 
 	if (!any_active_before)
@@ -2268,16 +2378,30 @@ void FmSynthEngine::noteOff(uint8_t midi_ch, uint8_t note)
 		{
 			uint8_t prev_note = mc.monoStack[mc.monoStackLen - 1];
 			uint8_t prev_vel = mc.monoVelocities[mc.monoStackLen - 1];
+			float time_ms = m_portamentoEnabled ? portamentoTimeMs() : 0.0f;
 			for (uint32_t s = 0; s < pairs; s++)
 			{
 				if (m_voices[s].state == VoiceState::Active && m_voices[s].midiChannel == midi_ch)
 				{
+					float from_pitch = static_cast<float>(m_voices[s].midiNote) + m_voices[s].glideSemitones;
 					m_voices[s].midiNote = prev_note;
 					m_voices[s].velocity = prev_vel;
+					if (time_ms > 0.5f)
+					{
+						float delta = from_pitch - static_cast<float>(prev_note);
+						m_voices[s].glideSemitones = delta;
+						m_voices[s].glideStepPerMs = std::abs(delta) / time_ms;
+					}
+					else
+					{
+						m_voices[s].glideSemitones = 0.0f;
+						m_voices[s].glideStepPerMs = 0.0f;
+					}
 					updateVoicePitch(s);
 					updateVoiceLevels(s);
 				}
 			}
+			mc.lastPitchSemitones = static_cast<float>(prev_note);
 			return;
 		}
 
@@ -2499,6 +2623,7 @@ void FmSynthEngine::panic()
 		mc.sustainPedal = false;
 		mc.sostenutoPedal = false;
 		mc.monoStackLen = 0;
+		mc.lastPitchSemitones = -1.0f;
 	}
 	uint32_t n = maxVoices();
 	for (uint32_t i = 0; i < n; i++)

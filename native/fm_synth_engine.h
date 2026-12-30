@@ -146,12 +146,14 @@ public:
 	void setParam(uint32_t param_idx, uint8_t value);
 	void writeRawReg(uint32_t chip_id, uint16_t addr, uint8_t data);
 
-	// Built-in Chorus controls (MN3206 Stereo Symphonic + Unison dual-voice detune)
+	// Built-in Chorus & Portamento controls
 	void setSymphonic(bool enabled);
 	void setSymphonicRate(uint8_t value);
 	void setSymphonicDepth(uint8_t value);
 	void setUnison(bool enabled);
 	void setUnisonDetune(uint8_t cents);
+	void setPortamento(bool enabled);
+	void setPortamentoTime(uint8_t value);
 
 	// Standard MIDI channel voice & mode events
 	void noteOn(uint8_t midi_ch, uint8_t note, uint8_t velocity);
@@ -186,6 +188,8 @@ private:
 		float detuneCents = 0.0f;
 		float panOffset = 0.0f; // -1..+1 stereo offset (used by DSR-2000 Chorus & PSS-270 Stereo Symphonic)
 		uint8_t opllLayer = 0;  // 0 = Layer 1, 1 = Layer 2 (OPLL dual-layer voices)
+		float glideSemitones = 0.0f;
+		float glideStepPerMs = 0.0f;
 	};
 
 	struct VoiceSlot
@@ -202,6 +206,8 @@ private:
 		bool sostenutoHeld = false;
 		float detuneCents = 0.0f;
 		float panOffset = 0.0f;
+		float glideSemitones = 0.0f;
+		float glideStepPerMs = 0.0f;
 
 		// OPLL (YM2413) & XC194A0 HD6301 CPU-FX VM state
 		uint8_t opllLayer = 0;
@@ -239,6 +245,7 @@ private:
 		uint8_t monoStack[MONO_STACK_SIZE] = {};
 		uint8_t monoVelocities[MONO_STACK_SIZE] = {};
 		uint8_t monoStackLen = 0;
+		float lastPitchSemitones = -1.0f;
 	};
 
 	uint32_t maxVoices() const
@@ -280,13 +287,16 @@ private:
 	void applySlotPatchRegs(uint32_t slot_idx, int16_t program);
 
 	// Voice management
+	float portamentoTimeMs() const;
 	bool isSlotHwActive(uint32_t slot_idx) const;
 	bool isChipInstanceActive(uint32_t chip_idx, uint32_t voices_per_chip) const;
 	int allocateVoiceSlot(uint8_t midi_ch, uint8_t note, uint32_t exclude_mask);
 	void triggerVoiceSlot(uint32_t slot_idx, uint8_t midi_ch, uint8_t note, uint8_t velocity,
-	                      float detune_cents, float pan_offset, uint8_t opll_layer = 0);
+	                      float detune_cents, float pan_offset, uint8_t opll_layer = 0,
+	                      float glide_semitones = 0.0f, float glide_step_per_ms = 0.0f);
 	void startVoiceImmediate(uint32_t slot_idx, uint8_t midi_ch, uint8_t note, uint8_t velocity,
-	                         float detune_cents, float pan_offset, uint8_t opll_layer = 0);
+	                         float detune_cents, float pan_offset, uint8_t opll_layer = 0,
+	                         float glide_semitones = 0.0f, float glide_step_per_ms = 0.0f);
 	void releaseVoiceSlot(uint32_t slot_idx);
 	void dampVoiceSlot(uint32_t slot_idx);
 	void updateVoicePitch(uint32_t slot_idx);
@@ -379,10 +389,12 @@ private:
 	float m_currL;
 	float m_currR;
 
-	// Post-synth MN3206 Stereo Symphonic BBD & Unison detune settings
+	// Post-synth MN3206 Stereo Symphonic BBD, Unison, and Portamento settings
 	BbdSymphonicChorus m_symphonic;
 	bool m_unisonEnabled;
 	uint8_t m_unisonDetuneCents;
+	bool m_portamentoEnabled;
+	uint8_t m_portamentoTimeParam;
 };
 
 } // namespace portasound

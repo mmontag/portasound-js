@@ -88,6 +88,10 @@ export class BuiltinSynth {
       unison: 0,
       unisonDetune: 5,
     };
+    this.portamentoState = {
+      enabled: 0,
+      time: 25,
+    };
   }
 
   postOrQueue(msg) {
@@ -313,6 +317,8 @@ export class BuiltinSynth {
     node.port.postMessage({ type: 'setSymphonicDepth', value: this.chorusState.symphonicDepth });
     node.port.postMessage({ type: 'setUnison', enabled: Boolean(this.chorusState.unison) });
     node.port.postMessage({ type: 'setUnisonDetune', cents: this.chorusState.unisonDetune });
+    node.port.postMessage({ type: 'setPortamento', enabled: Boolean(this.portamentoState.enabled) });
+    node.port.postMessage({ type: 'setPortamentoTime', value: this.portamentoState.time });
   }
 
   setSymphonic(enabled) {
@@ -349,6 +355,21 @@ export class BuiltinSynth {
     this.chorusState.unisonDetune = Math.min(Math.max(Number(cents) || 0, 0), 50);
     if (this.workletNode) {
       this.workletNode.port.postMessage({ type: 'setUnisonDetune', cents: this.chorusState.unisonDetune });
+    }
+  }
+
+  setPortamento(enabled) {
+    const val = enabled ? 1 : 0;
+    this.portamentoState.enabled = val;
+    if (this.workletNode) {
+      this.workletNode.port.postMessage({ type: 'setPortamento', enabled: Boolean(val) });
+    }
+  }
+
+  setPortamentoTime(value) {
+    this.portamentoState.time = Math.min(Math.max(Number(value) || 0, 0), 50);
+    if (this.workletNode) {
+      this.workletNode.port.postMessage({ type: 'setPortamentoTime', value: this.portamentoState.time });
     }
   }
 
