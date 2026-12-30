@@ -327,6 +327,49 @@ button.cyan {
 button.cyan:active:not(:disabled) {
   background-color: #00927e;
 }
+.button-container button.cyan {
+  background-color: var(--cyan);
+}
+.button-container button.cyan:active {
+  background-color: #00927e;
+}
+
+.app-settings-top {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 24px;
+}
+.preset-stepper {
+  display: grid;
+  grid-template-columns: auto auto auto;
+  align-items: center;
+  justify-items: center;
+  column-gap: 10px;
+  row-gap: 2px;
+  padding: 2px 4px;
+}
+.preset-stepper-arrow {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: #eee;
+}
+.preset-stepper-title {
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  color: #eee;
+}
+.preset-stepper .button-container {
+  padding: 2px 0;
+}
+.preset-stepper-dec {
+  grid-column: 1;
+}
+.preset-stepper-inc {
+  grid-column: 3;
+}
 
 
 header, .app-settings {

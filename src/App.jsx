@@ -1097,38 +1097,67 @@ class App extends React.Component {
             <h1>FM Synthesizer &amp; SysEx Editor for Yamaha PortaSound Keyboards</h1>
           </header>
           <div className="app-settings">
-            <p>
-              <label htmlFor="layout">PortaSound Model:{' '}</label>
-              <select id="layout" value={layoutKey} onChange={this.handleLayoutChange}>
-                {LAYOUT_LIST.map((item) => (
-                  <option key={item.key} value={item.key}>
-                    {item.name}
-                  </option>
-                ))}
-              </select>
-            </p>
-            <p>
-              <label htmlFor="midiOutput">MIDI Out:{' '}</label>
-              <select
-                id="midiOutput"
-                value={hasHardwareMidi ? midiOutputId : ''}
-                disabled={!hasHardwareMidi}
-                onChange={this.handleMidiOutputChange}
-              >
-                {hasHardwareMidi ? (
-                  <>
-                    <option value="">None</option>
-                    {midiOutputs.map((output) => (
-                      <option key={output.id} value={output.id}>
-                        {output.name}
+            <div className="app-settings-top">
+              <div className="app-settings-model-rows">
+                <p>
+                  <label htmlFor="layout">PortaSound Model:{' '}</label>
+                  <select id="layout" value={layoutKey} onChange={this.handleLayoutChange}>
+                    {LAYOUT_LIST.map((item) => (
+                      <option key={item.key} value={item.key}>
+                        {item.name}
                       </option>
                     ))}
-                  </>
-                ) : (
-                  <option value="">None (no hardware MIDI)</option>
-                )}
-              </select>
-            </p>
+                  </select>
+                </p>
+                <p>
+                  <label htmlFor="midiOutput">MIDI Out:{' '}</label>
+                  <select
+                    id="midiOutput"
+                    value={hasHardwareMidi ? midiOutputId : ''}
+                    disabled={!hasHardwareMidi}
+                    onChange={this.handleMidiOutputChange}
+                  >
+                    {hasHardwareMidi ? (
+                      <>
+                        <option value="">None</option>
+                        {midiOutputs.map((output) => (
+                          <option key={output.id} value={output.id}>
+                            {output.name}
+                          </option>
+                        ))}
+                      </>
+                    ) : (
+                      <option value="">None (no hardware MIDI)</option>
+                    )}
+                  </select>
+                </p>
+              </div>
+              <div className="preset-stepper">
+                <span className="preset-stepper-arrow" aria-hidden="true">
+                  <svg viewBox="0 0 12 8" width="12" height="8"><polygon points="0,0 12,0 6,8" fill="currentColor" /></svg>
+                </span>
+                <span className="preset-stepper-title label">Preset</span>
+                <span className="preset-stepper-arrow" aria-hidden="true">
+                  <svg viewBox="0 0 12 8" width="12" height="8"><polygon points="6,0 12,8 0,8" fill="currentColor" /></svg>
+                </span>
+                <div className="button-container preset-stepper-dec">
+                  <button
+                    type="button"
+                    className="cyan"
+                    title="Previous Preset ([)"
+                    onClick={() => this.stepPreset(-1)}
+                  />
+                </div>
+                <div className="button-container preset-stepper-inc">
+                  <button
+                    type="button"
+                    className="cyan"
+                    title="Next Preset (])"
+                    onClick={() => this.stepPreset(1)}
+                  />
+                </div>
+              </div>
+            </div>
             <p className="preset-row">
               <label htmlFor="preset">Preset Memory:{' '}</label>
               <select id="preset" value={activePresetId} onChange={this.handlePresetChange}>
