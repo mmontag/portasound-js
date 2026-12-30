@@ -27,26 +27,18 @@ export const LEGACY_LAYOUT_KEY = 'parameterLayout';
 export const INIT_PRESET_ID = 'init';
 export const INIT_PRESET_NAME = 'Init';
 
+export const DEFAULT_LAYOUT_KEY = 'pss480';
+
 export const LAYOUT_LIST = [
   {
-    key: 'pss480',
-    legacyIndex: 0,
-    name: 'Yamaha PSS-480/580/680/780',
+    key: 'dsr2000',
+    legacyIndex: 1,
+    name: 'Yamaha DSR-1000/2000',
     hasHardwareMidi: true,
-    params: paramsPss480,
-    buildSysex: buildSysexPss480,
-    sendSysex: sendSysexPss480,
-    sendSysexImmediate: sendSysexPss480Immediate,
-  },
-  {
-    key: 'pss270',
-    legacyIndex: null,
-    name: 'Yamaha PSS-170/270',
-    hasHardwareMidi: false,
-    params: paramsOpll,
-    buildSysex: buildSysexOpll,
-    sendSysex: sendSysexOpll,
-    sendSysexImmediate: sendSysexOpllImmediate,
+    params: paramsDsr2000,
+    buildSysex: buildSysexDsr2000,
+    sendSysex: sendSysexDsr2000,
+    sendSysexImmediate: sendSysexDsr2000Immediate,
   },
   {
     key: 'pss140',
@@ -59,19 +51,29 @@ export const LAYOUT_LIST = [
     sendSysexImmediate: sendSysexOpllImmediate,
   },
   {
-    key: 'dsr2000',
-    legacyIndex: 1,
-    name: 'Yamaha DSR-1000/2000',
+    key: 'pss270',
+    legacyIndex: null,
+    name: 'Yamaha PSS-170/270',
+    hasHardwareMidi: false,
+    params: paramsOpll,
+    buildSysex: buildSysexOpll,
+    sendSysex: sendSysexOpll,
+    sendSysexImmediate: sendSysexOpllImmediate,
+  },
+  {
+    key: 'pss480',
+    legacyIndex: 0,
+    name: 'Yamaha PSS-480/580/680/780',
     hasHardwareMidi: true,
-    params: paramsDsr2000,
-    buildSysex: buildSysexDsr2000,
-    sendSysex: sendSysexDsr2000,
-    sendSysexImmediate: sendSysexDsr2000Immediate,
+    params: paramsPss480,
+    buildSysex: buildSysexPss480,
+    sendSysex: sendSysexPss480,
+    sendSysexImmediate: sendSysexPss480Immediate,
   },
   {
     key: 'testbench',
     legacyIndex: 2,
-    name: 'DSR-2000 Test Bench',
+    name: 'Yamaha DSR-2000 Test Bench',
     hasHardwareMidi: true,
     params: paramsTestBench,
     buildSysex: buildSysexTestBench,
@@ -83,7 +85,7 @@ export const LAYOUT_LIST = [
 export const LAYOUTS_BY_KEY = Object.fromEntries(LAYOUT_LIST.map((l) => [l.key, l]));
 
 export function getLayout(layoutKey) {
-  return LAYOUTS_BY_KEY[layoutKey] || LAYOUT_LIST[0];
+  return LAYOUTS_BY_KEY[layoutKey] || LAYOUTS_BY_KEY[DEFAULT_LAYOUT_KEY];
 }
 
 export function getDefaultValues(layoutKey) {
@@ -190,7 +192,7 @@ export function createEmptyStore() {
   }
   return {
     version: STORE_VERSION,
-    activeLayout: LAYOUT_LIST[0].key,
+    activeLayout: DEFAULT_LAYOUT_KEY,
     activePresetByLayout,
     presets,
   };
