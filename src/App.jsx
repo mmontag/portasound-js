@@ -1129,7 +1129,7 @@ class App extends React.Component {
                     ))}
                   </select>
                 </p>
-                <p className="midi-out-row">
+                <p className={`midi-out-row${hasHardwareMidi ? '' : ' no-hardware-midi'}`}>
                   <label htmlFor="midiOutput">MIDI Out:{' '}</label>
                   <select
                     id="midiOutput"

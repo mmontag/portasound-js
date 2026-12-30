@@ -586,6 +586,7 @@ dialog.confirm-dialog h1 {
 
   .model-row { order: 1; }
   .midi-out-row { order: 2; }
+  .midi-out-row.no-hardware-midi { display: none; }
   .preset-select-wrap { order: 3; }
   .preset-stepper {
     order: 4;
