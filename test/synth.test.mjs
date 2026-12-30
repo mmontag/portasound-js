@@ -166,7 +166,7 @@ describe('Built-in ymfm WASM Synth (OPU YM3420 & OPZ YM2414)', () => {
     assert.equal(mod._synth_get_active_voices(), 0);
   });
 
-  it('handles sustain pedal, voice stealing beyond 12 voices, and same-note reuse cleanly', async () => {
+  it('handles sustain pedal, virtual multi-chip polyphony, voice stealing, and same-note reuse cleanly', async () => {
     const mod = await createTestSynth(48000);
     mod._synth_set_chip(0);
 
@@ -180,8 +180,16 @@ describe('Built-in ymfm WASM Synth (OPU YM3420 & OPZ YM2414)', () => {
     mod._synth_control_change(0, 64, 0);
     assert.equal(mod._synth_get_active_voices(), 0);
 
-    // Trigger 18 simultaneous notes (>12 OPU voices) -> steals cleanly, bounded finite output
-    for (let note = 48; note < 66; note++) {
+    // Virtual 2x OPU (24 voices): 24 simultaneous notes play without stealing
+    for (let note = 48; note < 72; note++) {
+      mod._synth_note_on(0, note, 100);
+    }
+    assert.equal(mod._synth_get_active_voices(), 24);
+    const opu24 = renderStereo(mod, 512);
+    assert.ok(rms(opu24.left, 64) > 0.05);
+
+    // Trigger beyond 24 voices -> steals cleanly, bounded finite output
+    for (let note = 72; note < 80; note++) {
       mod._synth_note_on(0, note, 100);
       const { left, right } = renderStereo(mod, 256);
       for (let i = 0; i < left.length; i++) {
@@ -189,9 +197,32 @@ describe('Built-in ymfm WASM Synth (OPU YM3420 & OPZ YM2414)', () => {
         assert.ok(Number.isFinite(right[i]) && Math.abs(right[i]) <= 1.05);
       }
     }
-    assert.ok(mod._synth_get_active_voices() <= 12);
+    assert.ok(mod._synth_get_active_voices() <= 24);
+
+    // Virtual 2x OPZ (16 voices): 8 DSR-2000 Chorus notes hold all 16 voices without stealing
+    mod._synth_set_chip(1);
+    loadPatch(mod, paramsDsr2000.map((p) => p.value));
+    mod._synth_set_param(4, 1); // DSR-2000 Chorus ON
+    for (let note = 48; note < 56; note++) {
+      mod._synth_note_on(0, note, 100);
+    }
+    assert.equal(mod._synth_get_active_voices(), 16);
+    const opz16 = renderStereo(mod, 512);
+    assert.ok(rms(opz16.left, 64) > 0.05);
+    mod._synth_set_param(4, 0);
+
+    // Virtual 3x OPLL (27 voices): 13 dual-layer notes hold 26 voices without stealing
+    mod._synth_set_chip(2);
+    loadPatch(mod, PSS270_FACTORY_PRESETS[2].values); // 02 Honky-Tonk Piano (dual-layer)
+    for (let note = 48; note < 61; note++) {
+      mod._synth_note_on(15, note, 100);
+    }
+    assert.equal(mod._synth_get_active_voices(), 26);
+    const opll26 = renderStereo(mod, 512);
+    assert.ok(rms(opll26.left, 64) > 0.05);
 
     // Re-triggering same note reuses voice slot
+    mod._synth_set_chip(0);
     mod._synth_panic();
     mod._synth_note_on(0, 60, 100);
     renderStereo(mod, 256);

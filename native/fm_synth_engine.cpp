@@ -147,7 +147,7 @@ void Ym2414Synth::write_reg(uint8_t addr, uint8_t data)
 
 bool Ym2414Synth::is_channel_active(uint32_t ch) const
 {
-	if (ch >= OPZ_VOICES)
+	if (ch >= OPZ_VOICES_PER_CHIP)
 		return false;
 	for (uint32_t op = 0; op < 4; op++)
 	{
@@ -166,7 +166,7 @@ void Ym2414Synth::generate_stereo(const float *pan_left, const float *pan_right,
 	float sum_r = 0.0f;
 	output_data ch_out;
 
-	for (uint32_t ch = 0; ch < OPZ_VOICES; ch++)
+	for (uint32_t ch = 0; ch < OPZ_VOICES_PER_CHIP; ch++)
 	{
 		m_fm.output(ch_out.clear(), 0, 32767, 1u << ch);
 		if (ch_out.data[0] == 0)
@@ -178,10 +178,8 @@ void Ym2414Synth::generate_stereo(const float *pan_left, const float *pan_right,
 		sum_r += sample * pan_right[ch];
 	}
 
-	// Headroom scaling: 14-bit full-scale carrier (~8192) sits around ~0.30 peak for clean polyphonic mixing
-	static constexpr float kGain = 1.0f / 12288.0f;
-	out_l = softClip(sum_l * kGain);
-	out_r = softClip(sum_r * kGain);
+	out_l = sum_l;
+	out_r = sum_r;
 }
 
 // ============================================================================
@@ -206,7 +204,7 @@ void Ym2413Synth::write_reg(uint8_t addr, uint8_t data)
 
 bool Ym2413Synth::is_channel_active(uint32_t ch) const
 {
-	if (ch >= OPLL_VOICES)
+	if (ch >= OPLL_VOICES_PER_CHIP)
 		return false;
 	// OPLL operator layout: modulator = ch*2, carrier = ch*2+1 (check carrier EG)
 	auto *carrier = m_fm.debug_operator(ch * 2 + 1);
@@ -223,7 +221,7 @@ void Ym2413Synth::generate_stereo(const float *pan_left, const float *pan_right,
 	float sum_r = 0.0f;
 	output_data ch_out;
 
-	for (uint32_t ch = 0; ch < OPLL_VOICES; ch++)
+	for (uint32_t ch = 0; ch < OPLL_VOICES_PER_CHIP; ch++)
 	{
 		// Preserve OPLL's authentic 9-bit DAC (shift=5, clipmax=256) per channel
 		m_fm.output(ch_out.clear(), 5, 256, 1u << ch);
@@ -234,10 +232,8 @@ void Ym2413Synth::generate_stereo(const float *pan_left, const float *pan_right,
 		sum_r += sample * pan_right[ch];
 	}
 
-	// Match OPU/OPZ loudness scaling (256 / 384 == 8192 / 12288)
-	static constexpr float kGain = 1.0f / 384.0f;
-	out_l = softClip(sum_l * kGain);
-	out_r = softClip(sum_r * kGain);
+	out_l = sum_l;
+	out_r = sum_r;
 }
 
 // ============================================================================
@@ -245,9 +241,9 @@ void Ym2413Synth::generate_stereo(const float *pan_left, const float *pan_right,
 // ============================================================================
 
 FmSynthEngine::FmSynthEngine()
-	: m_opu(m_intf),
-	  m_opz(m_intf),
-	  m_opll(m_intf),
+	: m_opu{ ym3420(m_intf), ym3420(m_intf) },
+	  m_opz{ Ym2414Synth(m_intf), Ym2414Synth(m_intf) },
+	  m_opll{ Ym2413Synth(m_intf), Ym2413Synth(m_intf), Ym2413Synth(m_intf) },
 	  m_activeChip(CHIP_OPU),
 	  m_hostSampleRate(48000),
 	  m_opuBankLoaded{},
@@ -310,9 +306,9 @@ void FmSynthEngine::resetVoices()
 
 void FmSynthEngine::reset()
 {
-	m_opu.reset();
-	m_opz.reset_all();
-	m_opll.reset_all();
+	for (auto &chip : m_opu) chip.reset();
+	for (auto &chip : m_opz) chip.reset_all();
+	for (auto &chip : m_opll) chip.reset_all();
 	resetMidiChannels();
 	resetVoices();
 
@@ -514,10 +510,10 @@ void FmSynthEngine::setParam(uint32_t param_idx, uint8_t value)
 		const uint8_t *patch = m_pssParams.data();
 
 		auto forEachLiveSlot = [&](auto &&fn) {
-			for (uint32_t ch = 0; ch < OPU_VOICES; ch++)
+			for (uint32_t slot = 0; slot < OPU_VOICES; slot++)
 			{
-				if (m_voices[ch].state == VoiceState::Free || m_voices[ch].voiceProgram < 0)
-					fn(ch);
+				if (m_voices[slot].state == VoiceState::Free || m_voices[slot].voiceProgram < 0)
+					fn(slot, slot / OPU_VOICES_PER_CHIP, slot % OPU_VOICES_PER_CHIP);
 			}
 		};
 
@@ -527,84 +523,84 @@ void FmSynthEngine::setParam(uint32_t param_idx, uint8_t value)
 		case 0: // Bank Number (hardware storage bank only)
 			break;
 		case 1: case 3: // Modulator Fine Detune / Multiplier
-			forEachLiveSlot([&](uint32_t ch) {
-				m_opu.write_reg(static_cast<uint16_t>(0x060 + ch),
-				                static_cast<uint8_t>((encodeFineDetune(patch[1]) << 4) | (patch[3] & 0x0F)));
+			forEachLiveSlot([&](uint32_t, uint32_t chip, uint32_t ch) {
+				m_opu[chip].write_reg(static_cast<uint16_t>(0x060 + ch),
+				                      static_cast<uint8_t>((encodeFineDetune(patch[1]) << 4) | (patch[3] & 0x0F)));
 			});
 			break;
 		case 2: case 4: // Carrier Fine Detune / Multiplier
-			forEachLiveSlot([&](uint32_t ch) {
-				m_opu.write_reg(static_cast<uint16_t>(0x060 + ch + OPU_VOICES),
-				                static_cast<uint8_t>((encodeFineDetune(patch[2]) << 4) | (patch[4] & 0x0F)));
+			forEachLiveSlot([&](uint32_t, uint32_t chip, uint32_t ch) {
+				m_opu[chip].write_reg(static_cast<uint16_t>(0x060 + ch + OPU_VOICES_PER_CHIP),
+				                      static_cast<uint8_t>((encodeFineDetune(patch[2]) << 4) | (patch[4] & 0x0F)));
 			});
 			break;
 		case 5: case 6: case 7: case 8: case 9: case 10: // Total Level & Level Key Scaling
-			forEachLiveSlot([&](uint32_t ch) { updateVoiceLevels(ch); });
+			forEachLiveSlot([&](uint32_t slot, uint32_t, uint32_t) { updateVoiceLevels(slot); });
 			break;
 		case 11: case 13: // Modulator RKS / Attack Rate
-			forEachLiveSlot([&](uint32_t ch) {
-				m_opu.write_reg(static_cast<uint16_t>(0x0A0 + ch),
-				                static_cast<uint8_t>(((patch[11] & 0x03) << 6) | ((63 - clampU8(patch[13], 0, 63)) & 0x3F)));
+			forEachLiveSlot([&](uint32_t, uint32_t chip, uint32_t ch) {
+				m_opu[chip].write_reg(static_cast<uint16_t>(0x0A0 + ch),
+				                      static_cast<uint8_t>(((patch[11] & 0x03) << 6) | ((63 - clampU8(patch[13], 0, 63)) & 0x3F)));
 			});
 			break;
 		case 12: case 14: // Carrier RKS / Attack Rate
-			forEachLiveSlot([&](uint32_t ch) {
-				m_opu.write_reg(static_cast<uint16_t>(0x0A0 + ch + OPU_VOICES),
-				                static_cast<uint8_t>(((patch[12] & 0x03) << 6) | ((63 - clampU8(patch[14], 0, 63)) & 0x3F)));
+			forEachLiveSlot([&](uint32_t, uint32_t chip, uint32_t ch) {
+				m_opu[chip].write_reg(static_cast<uint16_t>(0x0A0 + ch + OPU_VOICES_PER_CHIP),
+				                      static_cast<uint8_t>(((patch[12] & 0x03) << 6) | ((63 - clampU8(patch[14], 0, 63)) & 0x3F)));
 			});
 			break;
 		case 15: case 17: case 19: // Modulator AM / Coarse Detune / Decay 1
-			forEachLiveSlot([&](uint32_t ch) {
-				m_opu.write_reg(static_cast<uint16_t>(0x0C0 + ch),
-				                static_cast<uint8_t>(((patch[15] & 0x01) << 7) |
-				                                     ((patch[17] & 0x01) << 6) |
-				                                     ((63 - clampU8(patch[19], 0, 63)) & 0x3F)));
+			forEachLiveSlot([&](uint32_t, uint32_t chip, uint32_t ch) {
+				m_opu[chip].write_reg(static_cast<uint16_t>(0x0C0 + ch),
+				                      static_cast<uint8_t>(((patch[15] & 0x01) << 7) |
+				                                           ((patch[17] & 0x01) << 6) |
+				                                           ((63 - clampU8(patch[19], 0, 63)) & 0x3F)));
 			});
 			break;
 		case 16: case 18: case 20: // Carrier AM / Coarse Detune / Decay 1
-			forEachLiveSlot([&](uint32_t ch) {
-				m_opu.write_reg(static_cast<uint16_t>(0x0C0 + ch + OPU_VOICES),
-				                static_cast<uint8_t>(((patch[16] & 0x01) << 7) |
-				                                     ((patch[18] & 0x01) << 6) |
-				                                     ((63 - clampU8(patch[20], 0, 63)) & 0x3F)));
+			forEachLiveSlot([&](uint32_t, uint32_t chip, uint32_t ch) {
+				m_opu[chip].write_reg(static_cast<uint16_t>(0x0C0 + ch + OPU_VOICES_PER_CHIP),
+				                      static_cast<uint8_t>(((patch[16] & 0x01) << 7) |
+				                                           ((patch[18] & 0x01) << 6) |
+				                                           ((63 - clampU8(patch[20], 0, 63)) & 0x3F)));
 			});
 			break;
 		case 21: case 23: // Modulator Waveform / Decay 2
-			forEachLiveSlot([&](uint32_t ch) {
-				m_opu.write_reg(static_cast<uint16_t>(0x0E0 + ch),
-				                static_cast<uint8_t>(((patch[21] & 0x03) << 6) |
-				                                     ((63 - clampU8(patch[23], 0, 63)) & 0x3F)));
+			forEachLiveSlot([&](uint32_t, uint32_t chip, uint32_t ch) {
+				m_opu[chip].write_reg(static_cast<uint16_t>(0x0E0 + ch),
+				                      static_cast<uint8_t>(((patch[21] & 0x03) << 6) |
+				                                           ((63 - clampU8(patch[23], 0, 63)) & 0x3F)));
 			});
 			break;
 		case 22: case 24: // Carrier Waveform / Decay 2
-			forEachLiveSlot([&](uint32_t ch) {
-				m_opu.write_reg(static_cast<uint16_t>(0x0E0 + ch + OPU_VOICES),
-				                static_cast<uint8_t>(((patch[22] & 0x03) << 6) |
-				                                     ((63 - clampU8(patch[24], 0, 63)) & 0x3F)));
+			forEachLiveSlot([&](uint32_t, uint32_t chip, uint32_t ch) {
+				m_opu[chip].write_reg(static_cast<uint16_t>(0x0E0 + ch + OPU_VOICES_PER_CHIP),
+				                      static_cast<uint8_t>(((patch[22] & 0x03) << 6) |
+				                                           ((63 - clampU8(patch[24], 0, 63)) & 0x3F)));
 			});
 			break;
 		case 25: case 27: case 32: // Modulator Sustain / Release / Sustain Release
-			forEachLiveSlot([&](uint32_t ch) {
-				bool sustain_rr = (patch[36] != 0) || m_midiChannels[m_voices[ch].midiChannel].sustainPedal;
-				opuWriteOpReleaseReg(ch, 0, patch, sustain_rr, m_voices[ch].state == VoiceState::Damping);
+			forEachLiveSlot([&](uint32_t slot, uint32_t, uint32_t) {
+				bool sustain_rr = (patch[36] != 0) || m_midiChannels[m_voices[slot].midiChannel].sustainPedal;
+				opuWriteOpReleaseReg(slot, 0, patch, sustain_rr, m_voices[slot].state == VoiceState::Damping);
 			});
 			break;
 		case 26: case 28: case 33: // Carrier Sustain / Release / Sustain Release
-			forEachLiveSlot([&](uint32_t ch) {
-				bool sustain_rr = (patch[36] != 0) || m_midiChannels[m_voices[ch].midiChannel].sustainPedal;
-				opuWriteOpReleaseReg(ch, 1, patch, sustain_rr, m_voices[ch].state == VoiceState::Damping);
+			forEachLiveSlot([&](uint32_t slot, uint32_t, uint32_t) {
+				bool sustain_rr = (patch[36] != 0) || m_midiChannels[m_voices[slot].midiChannel].sustainPedal;
+				opuWriteOpReleaseReg(slot, 1, patch, sustain_rr, m_voices[slot].state == VoiceState::Damping);
 			});
 			break;
 		case 29: // Feedback
-			forEachLiveSlot([&](uint32_t ch) {
-				uint8_t reg = static_cast<uint8_t>((m_chipKeyOn[ch] ? 0x80u : 0x00u) | 0x60u | (patch[29] & 0x07u));
-				m_opu.write_reg(static_cast<uint16_t>(0x010 + ch), reg);
+			forEachLiveSlot([&](uint32_t slot, uint32_t chip, uint32_t ch) {
+				uint8_t reg = static_cast<uint8_t>((m_chipKeyOn[slot] ? 0x80u : 0x00u) | 0x60u | (patch[29] & 0x07u));
+				m_opu[chip].write_reg(static_cast<uint16_t>(0x010 + ch), reg);
 			});
 			break;
 		case 30: case 31: // PMS / AMS
-			forEachLiveSlot([&](uint32_t ch) {
-				m_opu.write_reg(static_cast<uint16_t>(0x040 + ch),
-				                static_cast<uint8_t>(((patch[30] & 0x07) << 4) | (patch[31] & 0x03)));
+			forEachLiveSlot([&](uint32_t, uint32_t chip, uint32_t ch) {
+				m_opu[chip].write_reg(static_cast<uint16_t>(0x040 + ch),
+				                      static_cast<uint8_t>(((patch[30] & 0x07) << 4) | (patch[31] & 0x03)));
 			});
 			break;
 		case 34: case 35: // Vibrato Delay / Vibrato Enable
@@ -613,10 +609,10 @@ void FmSynthEngine::setParam(uint32_t param_idx, uint8_t value)
 			writeEffectiveLfoDepth();
 			break;
 		case 36: // Sustain Enable
-			forEachLiveSlot([&](uint32_t ch) {
-				bool sustain_rr = (patch[36] != 0) || m_midiChannels[m_voices[ch].midiChannel].sustainPedal;
-				opuWriteOpReleaseReg(ch, 0, patch, sustain_rr, m_voices[ch].state == VoiceState::Damping);
-				opuWriteOpReleaseReg(ch, 1, patch, sustain_rr, m_voices[ch].state == VoiceState::Damping);
+			forEachLiveSlot([&](uint32_t slot, uint32_t, uint32_t) {
+				bool sustain_rr = (patch[36] != 0) || m_midiChannels[m_voices[slot].midiChannel].sustainPedal;
+				opuWriteOpReleaseReg(slot, 0, patch, sustain_rr, m_voices[slot].state == VoiceState::Damping);
+				opuWriteOpReleaseReg(slot, 1, patch, sustain_rr, m_voices[slot].state == VoiceState::Damping);
 			});
 			break;
 		default:
@@ -707,9 +703,11 @@ void FmSynthEngine::setParam(uint32_t param_idx, uint8_t value)
 			writeEffectiveLfoDepth();
 			break;
 		case 12: case 13: // PMS / AMS
-			forEachLiveSlot([&](uint32_t ch) {
-				m_opz.write_reg(static_cast<uint8_t>(0x38 + ch),
-				                static_cast<uint8_t>(((patch[12] & 0x07) << 4) | (patch[13] & 0x03)));
+			forEachLiveSlot([&](uint32_t slot) {
+				uint32_t chip = slot / OPZ_VOICES_PER_CHIP;
+				uint32_t ch = slot % OPZ_VOICES_PER_CHIP;
+				m_opz[chip].write_reg(static_cast<uint8_t>(0x38 + ch),
+				                      static_cast<uint8_t>(((patch[12] & 0x07) << 4) | (patch[13] & 0x03)));
 			});
 			break;
 		default:
@@ -733,11 +731,20 @@ void FmSynthEngine::setParam(uint32_t param_idx, uint8_t value)
 void FmSynthEngine::writeRawReg(uint32_t chip_id, uint16_t addr, uint8_t data)
 {
 	if (chip_id == CHIP_OPU)
-		m_opu.write_reg(addr, data);
+	{
+		for (auto &chip : m_opu)
+			chip.write_reg(addr, data);
+	}
 	else if (chip_id == CHIP_OPLL)
-		m_opll.write_reg(static_cast<uint8_t>(addr & 0x3F), data);
+	{
+		for (auto &chip : m_opll)
+			chip.write_reg(static_cast<uint8_t>(addr & 0x3F), data);
+	}
 	else
-		m_opz.write_reg(static_cast<uint8_t>(addr & 0xFF), data);
+	{
+		for (auto &chip : m_opz)
+			chip.write_reg(static_cast<uint8_t>(addr & 0xFF), data);
+	}
 }
 
 void FmSynthEngine::applyFullPatchToChip()
@@ -751,7 +758,8 @@ void FmSynthEngine::applyFullPatchToChip()
 		opzWriteGlobalRegs();
 	else
 	{
-		m_opll.write_reg(0x0E, 0x00); // Melodic 9-voice mode (rhythm off)
+		for (auto &chip : m_opll)
+			chip.write_reg(0x0E, 0x00); // Melodic 9-voice mode per chip (rhythm off)
 		opllWriteCustomPatch();
 		return;
 	}
@@ -967,21 +975,28 @@ uint8_t FmSynthEngine::computeOpzTotalLevel(const uint8_t *patch, uint32_t op_id
 void FmSynthEngine::opuWriteGlobalRegs()
 {
 	// Classic ~5.5 Hz triangle vibrato LFO
-	m_opu.write_reg(0x000, 0xC4);
-	m_opu.write_reg(0x003, 0x02);
+	for (auto &chip : m_opu)
+	{
+		chip.write_reg(0x000, 0xC4);
+		chip.write_reg(0x003, 0x02);
+	}
 }
 
-void FmSynthEngine::opuWriteChannelPatchRegs(uint32_t ch, const uint8_t *patch)
+void FmSynthEngine::opuWriteChannelPatchRegs(uint32_t slot_idx, const uint8_t *patch)
 {
-	uint8_t key_fb = static_cast<uint8_t>((m_chipKeyOn[ch] ? 0x80u : 0x00u) | 0x60u | (patch[29] & 0x07u));
-	m_opu.write_reg(static_cast<uint16_t>(0x010 + ch), key_fb);
-	m_opu.write_reg(static_cast<uint16_t>(0x040 + ch),
-	                static_cast<uint8_t>(((patch[30] & 0x07u) << 4) | (patch[31] & 0x03u)));
+	uint32_t chip = slot_idx / OPU_VOICES_PER_CHIP;
+	uint32_t ch = slot_idx % OPU_VOICES_PER_CHIP;
+	uint8_t key_fb = static_cast<uint8_t>((m_chipKeyOn[slot_idx] ? 0x80u : 0x00u) | 0x60u | (patch[29] & 0x07u));
+	m_opu[chip].write_reg(static_cast<uint16_t>(0x010 + ch), key_fb);
+	m_opu[chip].write_reg(static_cast<uint16_t>(0x040 + ch),
+	                      static_cast<uint8_t>(((patch[30] & 0x07u) << 4) | (patch[31] & 0x03u)));
 }
 
-void FmSynthEngine::opuWriteOpReleaseReg(uint32_t ch, uint32_t op_idx, const uint8_t *patch, bool use_sustain_rr, bool force_damp)
+void FmSynthEngine::opuWriteOpReleaseReg(uint32_t slot_idx, uint32_t op_idx, const uint8_t *patch, bool use_sustain_rr, bool force_damp)
 {
-	uint16_t op_reg = static_cast<uint16_t>(ch + op_idx * OPU_VOICES);
+	uint32_t chip = slot_idx / OPU_VOICES_PER_CHIP;
+	uint32_t ch = slot_idx % OPU_VOICES_PER_CHIP;
+	uint16_t op_reg = static_cast<uint16_t>(ch + op_idx * OPU_VOICES_PER_CHIP);
 	uint8_t d1l = static_cast<uint8_t>(15 - clampU8(patch[op_idx == 0 ? 25 : 26], 0, 15));
 	uint8_t rr;
 	if (force_damp)
@@ -996,12 +1011,14 @@ void FmSynthEngine::opuWriteOpReleaseReg(uint32_t ch, uint32_t op_idx, const uin
 	{
 		rr = static_cast<uint8_t>(15 - clampU8(patch[op_idx == 0 ? 27 : 28], 0, 15));
 	}
-	m_opu.write_reg(static_cast<uint16_t>(0x100 + op_reg), static_cast<uint8_t>((d1l << 4) | (rr & 0x0F)));
+	m_opu[chip].write_reg(static_cast<uint16_t>(0x100 + op_reg), static_cast<uint8_t>((d1l << 4) | (rr & 0x0F)));
 }
 
-void FmSynthEngine::opuWriteOpPatchRegs(uint32_t ch, uint32_t op_idx, const uint8_t *patch)
+void FmSynthEngine::opuWriteOpPatchRegs(uint32_t slot_idx, uint32_t op_idx, const uint8_t *patch)
 {
-	uint16_t op_reg = static_cast<uint16_t>(ch + op_idx * OPU_VOICES);
+	uint32_t chip = slot_idx / OPU_VOICES_PER_CHIP;
+	uint32_t ch = slot_idx % OPU_VOICES_PER_CHIP;
+	uint16_t op_reg = static_cast<uint16_t>(ch + op_idx * OPU_VOICES_PER_CHIP);
 	uint8_t dt = encodeFineDetune(patch[op_idx == 0 ? 1 : 2]);
 	uint8_t mul = patch[op_idx == 0 ? 3 : 4] & 0x0F;
 	uint8_t rks = patch[op_idx == 0 ? 11 : 12] & 0x03;
@@ -1012,20 +1029,22 @@ void FmSynthEngine::opuWriteOpPatchRegs(uint32_t ch, uint32_t op_idx, const uint
 	uint8_t wf = patch[op_idx == 0 ? 21 : 22] & 0x03;
 	uint8_t d2r = static_cast<uint8_t>(63 - clampU8(patch[op_idx == 0 ? 23 : 24], 0, 63));
 
-	m_opu.write_reg(static_cast<uint16_t>(0x060 + op_reg), static_cast<uint8_t>((dt << 4) | mul));
-	m_opu.write_reg(static_cast<uint16_t>(0x0A0 + op_reg), static_cast<uint8_t>((rks << 6) | ar));
-	m_opu.write_reg(static_cast<uint16_t>(0x0C0 + op_reg), static_cast<uint8_t>((am << 7) | (cdt << 6) | d1r));
-	m_opu.write_reg(static_cast<uint16_t>(0x0E0 + op_reg), static_cast<uint8_t>((wf << 6) | d2r));
+	m_opu[chip].write_reg(static_cast<uint16_t>(0x060 + op_reg), static_cast<uint8_t>((dt << 4) | mul));
+	m_opu[chip].write_reg(static_cast<uint16_t>(0x0A0 + op_reg), static_cast<uint8_t>((rks << 6) | ar));
+	m_opu[chip].write_reg(static_cast<uint16_t>(0x0C0 + op_reg), static_cast<uint8_t>((am << 7) | (cdt << 6) | d1r));
+	m_opu[chip].write_reg(static_cast<uint16_t>(0x0E0 + op_reg), static_cast<uint8_t>((wf << 6) | d2r));
 
-	bool sustain_rr = (patch[36] != 0) || m_midiChannels[m_voices[ch].midiChannel].sustainPedal;
-	opuWriteOpReleaseReg(ch, op_idx, patch, sustain_rr, m_voices[ch].state == VoiceState::Damping);
+	bool sustain_rr = (patch[36] != 0) || m_midiChannels[m_voices[slot_idx].midiChannel].sustainPedal;
+	opuWriteOpReleaseReg(slot_idx, op_idx, patch, sustain_rr, m_voices[slot_idx].state == VoiceState::Damping);
 }
 
-void FmSynthEngine::opuSetKeyState(uint32_t ch, const uint8_t *patch, bool key_on)
+void FmSynthEngine::opuSetKeyState(uint32_t slot_idx, const uint8_t *patch, bool key_on)
 {
-	m_chipKeyOn[ch] = key_on;
+	uint32_t chip = slot_idx / OPU_VOICES_PER_CHIP;
+	uint32_t ch = slot_idx % OPU_VOICES_PER_CHIP;
+	m_chipKeyOn[slot_idx] = key_on;
 	uint8_t reg = static_cast<uint8_t>((key_on ? 0x80u : 0x00u) | 0x60u | (patch[29] & 0x07u));
-	m_opu.write_reg(static_cast<uint16_t>(0x010 + ch), reg);
+	m_opu[chip].write_reg(static_cast<uint16_t>(0x010 + ch), reg);
 }
 
 // ============================================================================
@@ -1034,45 +1053,55 @@ void FmSynthEngine::opuSetKeyState(uint32_t ch, const uint8_t *patch, bool key_o
 
 void FmSynthEngine::opzWriteGlobalRegs()
 {
-	m_opz.write_reg(0x18, m_dsrParams[7]); // LFO Frequency (0..255)
 	uint8_t sync = (m_dsrParams[5] & 0x01u) << 4;
 	uint8_t wave = m_dsrParams[6] & 0x03u;
-	m_opz.write_reg(0x1B, static_cast<uint8_t>(sync | wave));
+	uint8_t reg1b = static_cast<uint8_t>(sync | wave);
+	for (auto &chip : m_opz)
+	{
+		chip.write_reg(0x18, m_dsrParams[7]); // LFO Frequency (0..255)
+		chip.write_reg(0x1B, reg1b);
+	}
 }
 
-void FmSynthEngine::opzWriteChannelPatchRegs(uint32_t ch, const uint8_t *patch)
+void FmSynthEngine::opzWriteChannelPatchRegs(uint32_t slot_idx, const uint8_t *patch)
 {
+	uint32_t chip = slot_idx / OPZ_VOICES_PER_CHIP;
+	uint32_t ch = slot_idx % OPZ_VOICES_PER_CHIP;
 	// Preserve key-on state and pan right bit (bit 7 = 1); do NOT touch 0x08 so key-on doesn't retrigger.
 	uint8_t reg20 = static_cast<uint8_t>(0x80u |
-	                                     (m_chipKeyOn[ch] ? 0x40u : 0x00u) |
+	                                     (m_chipKeyOn[slot_idx] ? 0x40u : 0x00u) |
 	                                     ((patch[1] & 0x07u) << 3) |
 	                                     (patch[0] & 0x07u));
 	// Ensure 0x08 does not match ch when updating feedback/algorithm live
-	m_opz.write_reg(0x08, static_cast<uint8_t>((ch + 1) & 0x07));
-	m_opz.write_reg(static_cast<uint8_t>(0x20 + ch), reg20);
-	m_opz.write_reg(static_cast<uint8_t>(0x38 + ch),
-	                static_cast<uint8_t>(((patch[12] & 0x07u) << 4) | (patch[13] & 0x03u)));
+	m_opz[chip].write_reg(0x08, static_cast<uint8_t>((ch + 1) & 0x07));
+	m_opz[chip].write_reg(static_cast<uint8_t>(0x20 + ch), reg20);
+	m_opz[chip].write_reg(static_cast<uint8_t>(0x38 + ch),
+	                      static_cast<uint8_t>(((patch[12] & 0x07u) << 4) | (patch[13] & 0x03u)));
 }
 
-void FmSynthEngine::opzWriteOpWaveAndRelease(uint32_t ch, uint32_t op_idx, const uint8_t *patch, bool force_damp)
+void FmSynthEngine::opzWriteOpWaveAndRelease(uint32_t slot_idx, uint32_t op_idx, const uint8_t *patch, bool force_damp)
 {
+	uint32_t chip = slot_idx / OPZ_VOICES_PER_CHIP;
+	uint32_t ch = slot_idx % OPZ_VOICES_PER_CHIP;
 	uint32_t base = 14 + op_idx * 17;
-	uint8_t slot = static_cast<uint8_t>(ch + op_idx * 8);
+	uint8_t op_slot = static_cast<uint8_t>(ch + op_idx * 8);
 
 	// ymfm_opz invariant: always write 0x40+slot (alt, bit 7=1) immediately BEFORE 0xE0+slot
 	// so ymfm's internal preset buffer 0x140+slot stays synchronized when 0x08 is written on key-on.
 	uint8_t wave = patch[base + 2] & 0x07;
-	m_opz.write_reg(static_cast<uint8_t>(0x40 + slot), static_cast<uint8_t>(0x80u | (wave << 4)));
+	m_opz[chip].write_reg(static_cast<uint8_t>(0x40 + op_slot), static_cast<uint8_t>(0x80u | (wave << 4)));
 
 	uint8_t d1l = static_cast<uint8_t>(15 - clampU8(patch[base + 10], 0, 15));
 	uint8_t rr = force_damp ? 15u : static_cast<uint8_t>(15 - clampU8(patch[base + 12], 0, 15));
-	m_opz.write_reg(static_cast<uint8_t>(0xE0 + slot), static_cast<uint8_t>((d1l << 4) | (rr & 0x0F)));
+	m_opz[chip].write_reg(static_cast<uint8_t>(0xE0 + op_slot), static_cast<uint8_t>((d1l << 4) | (rr & 0x0F)));
 }
 
-void FmSynthEngine::opzWriteOpPatchRegs(uint32_t ch, uint32_t op_idx, const uint8_t *patch)
+void FmSynthEngine::opzWriteOpPatchRegs(uint32_t slot_idx, uint32_t op_idx, const uint8_t *patch)
 {
+	uint32_t chip = slot_idx / OPZ_VOICES_PER_CHIP;
+	uint32_t ch = slot_idx % OPZ_VOICES_PER_CHIP;
 	uint32_t base = 14 + op_idx * 17;
-	uint8_t slot = static_cast<uint8_t>(ch + op_idx * 8);
+	uint8_t op_slot = static_cast<uint8_t>(ch + op_idx * 8);
 
 	uint8_t mul = patch[base + 1] & 0x0F;
 	uint8_t fix_range = patch[base + 3] & 0x07;
@@ -1086,27 +1115,29 @@ void FmSynthEngine::opzWriteOpPatchRegs(uint32_t ch, uint32_t op_idx, const uint
 
 	// 0x40+slot (bit 7 = 0): DT1/MUL or FixRange/FixFreq
 	uint8_t upper40 = fix_mode ? fix_range : dt1;
-	m_opz.write_reg(static_cast<uint8_t>(0x40 + slot), static_cast<uint8_t>((upper40 << 4) | mul));
+	m_opz[chip].write_reg(static_cast<uint8_t>(0x40 + op_slot), static_cast<uint8_t>((upper40 << 4) | mul));
 	// 0x80+slot: KSR / FixMode / AR
-	m_opz.write_reg(static_cast<uint8_t>(0x80 + slot), static_cast<uint8_t>((rks << 6) | (fix_mode << 5) | ar));
+	m_opz[chip].write_reg(static_cast<uint8_t>(0x80 + op_slot), static_cast<uint8_t>((rks << 6) | (fix_mode << 5) | ar));
 	// 0xA0+slot: AM / D1R
-	m_opz.write_reg(static_cast<uint8_t>(0xA0 + slot), static_cast<uint8_t>((am << 7) | d1r));
+	m_opz[chip].write_reg(static_cast<uint8_t>(0xA0 + op_slot), static_cast<uint8_t>((am << 7) | d1r));
 	// 0xC0+slot (bit 5 = 0): DT2=0 / D2R
-	m_opz.write_reg(static_cast<uint8_t>(0xC0 + slot), d2r);
+	m_opz[chip].write_reg(static_cast<uint8_t>(0xC0 + op_slot), d2r);
 	// 0x40+slot (alt, wave) + 0xE0+slot (D1L/RR)
-	opzWriteOpWaveAndRelease(ch, op_idx, patch, m_voices[ch].state == VoiceState::Damping);
+	opzWriteOpWaveAndRelease(slot_idx, op_idx, patch, m_voices[slot_idx].state == VoiceState::Damping);
 }
 
-void FmSynthEngine::opzSetKeyState(uint32_t ch, const uint8_t *patch, bool key_on)
+void FmSynthEngine::opzSetKeyState(uint32_t slot_idx, const uint8_t *patch, bool key_on)
 {
-	m_chipKeyOn[ch] = key_on;
+	uint32_t chip = slot_idx / OPZ_VOICES_PER_CHIP;
+	uint32_t ch = slot_idx % OPZ_VOICES_PER_CHIP;
+	m_chipKeyOn[slot_idx] = key_on;
 	uint8_t reg20 = static_cast<uint8_t>(0x80u |
 	                                     (key_on ? 0x40u : 0x00u) |
 	                                     ((patch[1] & 0x07u) << 3) |
 	                                     (patch[0] & 0x07u));
 	// ymfm_opz key-on/key-off sequence: write channel index to 0x08, then 0x20+ch
-	m_opz.write_reg(0x08, static_cast<uint8_t>(ch & 0x07));
-	m_opz.write_reg(static_cast<uint8_t>(0x20 + ch), reg20);
+	m_opz[chip].write_reg(0x08, static_cast<uint8_t>(ch & 0x07));
+	m_opz[chip].write_reg(static_cast<uint8_t>(0x20 + ch), reg20);
 }
 
 // ============================================================================
@@ -1128,33 +1159,40 @@ void FmSynthEngine::opllWriteCustomPatch()
 	uint8_t r6 = static_cast<uint8_t>((((15 - clampU8(p[10], 0, 15)) & 0x0Fu) << 4) | (p[12] & 0x0Fu));
 	uint8_t r7 = static_cast<uint8_t>((((15 - clampU8(p[11], 0, 15)) & 0x0Fu) << 4) | (p[13] & 0x0Fu));
 
-	m_opll.write_reg(0x00, r0);
-	m_opll.write_reg(0x01, r1);
-	m_opll.write_reg(0x02, r2);
-	m_opll.write_reg(0x03, r3);
-	m_opll.write_reg(0x04, r4);
-	m_opll.write_reg(0x05, r5);
-	m_opll.write_reg(0x06, r6);
-	m_opll.write_reg(0x07, r7);
+	for (auto &chip : m_opll)
+	{
+		chip.write_reg(0x00, r0);
+		chip.write_reg(0x01, r1);
+		chip.write_reg(0x02, r2);
+		chip.write_reg(0x03, r3);
+		chip.write_reg(0x04, r4);
+		chip.write_reg(0x05, r5);
+		chip.write_reg(0x06, r6);
+		chip.write_reg(0x07, r7);
+	}
 }
 
-void FmSynthEngine::opllWriteChannelPitchAndKey(uint32_t ch, uint16_t pitch12, bool key_on, bool sustain)
+void FmSynthEngine::opllWriteChannelPitchAndKey(uint32_t slot_idx, uint16_t pitch12, bool key_on, bool sustain)
 {
-	m_chipKeyOn[ch] = key_on;
+	uint32_t chip = slot_idx / OPLL_VOICES_PER_CHIP;
+	uint32_t ch = slot_idx % OPLL_VOICES_PER_CHIP;
+	m_chipKeyOn[slot_idx] = key_on;
 	uint8_t fnum_lo = static_cast<uint8_t>(pitch12 & 0xFFu);
 	uint8_t hi = static_cast<uint8_t>(((pitch12 >> 8) & 0x0Fu) |
 	                                  (key_on ? 0x10u : 0x00u) |
 	                                  (sustain ? 0x20u : 0x00u));
-	m_opll.write_reg(static_cast<uint8_t>(0x10 + ch), fnum_lo);
-	m_opll.write_reg(static_cast<uint8_t>(0x20 + ch), hi);
+	m_opll[chip].write_reg(static_cast<uint8_t>(0x10 + ch), fnum_lo);
+	m_opll[chip].write_reg(static_cast<uint8_t>(0x20 + ch), hi);
 }
 
-void FmSynthEngine::opllWriteChannelInstVol(uint32_t ch)
+void FmSynthEngine::opllWriteChannelInstVol(uint32_t slot_idx)
 {
-	const auto &v = m_voices[ch];
-	uint8_t atten = computeOpllVolumeAtten(ch);
+	uint32_t chip = slot_idx / OPLL_VOICES_PER_CHIP;
+	uint32_t ch = slot_idx % OPLL_VOICES_PER_CHIP;
+	const auto &v = m_voices[slot_idx];
+	uint8_t atten = computeOpllVolumeAtten(slot_idx);
 	uint8_t reg30 = static_cast<uint8_t>(((v.opllInst & 0x0Fu) << 4) | (atten & 0x0Fu));
-	m_opll.write_reg(static_cast<uint8_t>(0x30 + ch), reg30);
+	m_opll[chip].write_reg(static_cast<uint8_t>(0x30 + ch), reg30);
 }
 
 void FmSynthEngine::opllFxApplyPitch(uint32_t slot_idx)
@@ -1347,14 +1385,18 @@ void FmSynthEngine::updateVoicePitch(uint32_t slot_idx)
 
 	if (m_activeChip == CHIP_OPU)
 	{
-		m_opu.write_reg(static_cast<uint16_t>(0x020 + slot_idx), kc);
-		m_opu.write_reg(static_cast<uint16_t>(0x030 + slot_idx), kf);
+		uint32_t chip = slot_idx / OPU_VOICES_PER_CHIP;
+		uint32_t ch = slot_idx % OPU_VOICES_PER_CHIP;
+		m_opu[chip].write_reg(static_cast<uint16_t>(0x020 + ch), kc);
+		m_opu[chip].write_reg(static_cast<uint16_t>(0x030 + ch), kf);
 	}
 	else
 	{
-		m_opz.write_reg(static_cast<uint8_t>(0x28 + slot_idx), kc);
+		uint32_t chip = slot_idx / OPZ_VOICES_PER_CHIP;
+		uint32_t ch = slot_idx % OPZ_VOICES_PER_CHIP;
+		m_opz[chip].write_reg(static_cast<uint8_t>(0x28 + ch), kc);
 		// Preserve bit 0 = 1 on 0x30+ch so ymfm_opz ch_output_0 stays enabled
-		m_opz.write_reg(static_cast<uint8_t>(0x30 + slot_idx), static_cast<uint8_t>(kf | 0x01u));
+		m_opz[chip].write_reg(static_cast<uint8_t>(0x30 + ch), static_cast<uint8_t>(kf | 0x01u));
 	}
 }
 
@@ -1363,19 +1405,23 @@ void FmSynthEngine::updateVoiceLevels(uint32_t slot_idx)
 	const auto &v = m_voices[slot_idx];
 	if (m_activeChip == CHIP_OPU)
 	{
+		uint32_t chip = slot_idx / OPU_VOICES_PER_CHIP;
+		uint32_t ch = slot_idx % OPU_VOICES_PER_CHIP;
 		const uint8_t *patch = getPssPatch(v.voiceProgram);
 		uint8_t tl_mod = computeOpuTotalLevel(patch, 0, v.midiChannel, v.midiNote, v.velocity);
 		uint8_t tl_car = computeOpuTotalLevel(patch, 1, v.midiChannel, v.midiNote, v.velocity);
-		m_opu.write_reg(static_cast<uint16_t>(0x080 + slot_idx), tl_mod);
-		m_opu.write_reg(static_cast<uint16_t>(0x080 + slot_idx + OPU_VOICES), tl_car);
+		m_opu[chip].write_reg(static_cast<uint16_t>(0x080 + ch), tl_mod);
+		m_opu[chip].write_reg(static_cast<uint16_t>(0x080 + ch + OPU_VOICES_PER_CHIP), tl_car);
 	}
 	else if (m_activeChip == CHIP_OPZ)
 	{
+		uint32_t chip = slot_idx / OPZ_VOICES_PER_CHIP;
+		uint32_t ch = slot_idx % OPZ_VOICES_PER_CHIP;
 		const uint8_t *patch = getDsrPatch(v.voiceProgram);
 		for (uint32_t op = 0; op < 4; op++)
 		{
 			uint8_t tl = computeOpzTotalLevel(patch, op, v.midiChannel, v.midiNote, v.velocity);
-			m_opz.write_reg(static_cast<uint8_t>(0x60 + slot_idx + op * 8), tl);
+			m_opz[chip].write_reg(static_cast<uint8_t>(0x60 + ch + op * 8), tl);
 		}
 	}
 	else
@@ -1414,6 +1460,29 @@ void FmSynthEngine::updateChannelVoices(uint8_t midi_ch, bool pitch, bool levels
 // ============================================================================
 // Firmware Voice Allocation, Anti-Click Damping, Mono Legato & Chorus
 // ============================================================================
+
+bool FmSynthEngine::isSlotHwActive(uint32_t slot_idx) const
+{
+	if (m_activeChip == CHIP_OPU)
+		return m_opu[slot_idx / OPU_VOICES_PER_CHIP].is_channel_active(slot_idx % OPU_VOICES_PER_CHIP);
+	if (m_activeChip == CHIP_OPZ)
+		return m_opz[slot_idx / OPZ_VOICES_PER_CHIP].is_channel_active(slot_idx % OPZ_VOICES_PER_CHIP);
+	return m_opll[slot_idx / OPLL_VOICES_PER_CHIP].is_channel_active(slot_idx % OPLL_VOICES_PER_CHIP);
+}
+
+bool FmSynthEngine::isChipInstanceActive(uint32_t chip_idx, uint32_t voices_per_chip) const
+{
+	uint32_t base = chip_idx * voices_per_chip;
+	for (uint32_t ch = 0; ch < voices_per_chip; ch++)
+	{
+		uint32_t slot = base + ch;
+		if (m_voices[slot].state != VoiceState::Free)
+			return true;
+		if (isSlotHwActive(slot))
+			return true;
+	}
+	return false;
+}
 
 int FmSynthEngine::allocateVoiceSlot(uint8_t midi_ch, uint8_t note, int exclude_slot)
 {
@@ -1507,10 +1576,12 @@ void FmSynthEngine::dampVoiceSlot(uint32_t slot_idx)
 	}
 	else
 	{
+		uint32_t chip = slot_idx / OPLL_VOICES_PER_CHIP;
+		uint32_t ch = slot_idx % OPLL_VOICES_PER_CHIP;
 		m_voices[slot_idx].opllFxFlags = 0;
 		m_voices[slot_idx].opllRetrigSamplesLeft = 0;
-		m_opll.write_reg(static_cast<uint8_t>(0x30 + slot_idx),
-		                 static_cast<uint8_t>(((m_voices[slot_idx].opllInst & 0x0Fu) << 4) | 0x0Fu));
+		m_opll[chip].write_reg(static_cast<uint8_t>(0x30 + ch),
+		                       static_cast<uint8_t>(((m_voices[slot_idx].opllInst & 0x0Fu) << 4) | 0x0Fu));
 		opllWriteChannelPitchAndKey(slot_idx, m_voices[slot_idx].opllCurrPitch12, false, false);
 	}
 }
@@ -1605,10 +1676,7 @@ void FmSynthEngine::triggerVoiceSlot(uint32_t slot_idx, uint8_t midi_ch, uint8_t
                                      float detune_cents, float pan_offset, uint8_t opll_layer)
 {
 	auto &v = m_voices[slot_idx];
-	bool hw_active = false;
-	if (m_activeChip == CHIP_OPU) hw_active = m_opu.is_channel_active(slot_idx);
-	else if (m_activeChip == CHIP_OPZ) hw_active = m_opz.is_channel_active(slot_idx);
-	else hw_active = m_opll.is_channel_active(slot_idx);
+	bool hw_active = isSlotHwActive(slot_idx);
 
 	if (v.state == VoiceState::Free && !hw_active)
 	{
@@ -1725,12 +1793,12 @@ void FmSynthEngine::writeEffectiveLfoDepth()
 
 		if (pmd != m_lastWrittenPmd)
 		{
-			m_opu.write_reg(0x001, pmd);
+			for (auto &chip : m_opu) chip.write_reg(0x001, pmd);
 			m_lastWrittenPmd = pmd;
 		}
 		if (amd != m_lastWrittenAmd)
 		{
-			m_opu.write_reg(0x002, amd);
+			for (auto &chip : m_opu) chip.write_reg(0x002, amd);
 			m_lastWrittenAmd = amd;
 		}
 	}
@@ -1742,12 +1810,12 @@ void FmSynthEngine::writeEffectiveLfoDepth()
 
 		if (pmd != m_lastWrittenPmd)
 		{
-			m_opz.write_reg(0x19, static_cast<uint8_t>(0x80u | pmd));
+			for (auto &chip : m_opz) chip.write_reg(0x19, static_cast<uint8_t>(0x80u | pmd));
 			m_lastWrittenPmd = pmd;
 		}
 		if (amd != m_lastWrittenAmd)
 		{
-			m_opz.write_reg(0x19, amd);
+			for (auto &chip : m_opz) chip.write_reg(0x19, amd);
 			m_lastWrittenAmd = amd;
 		}
 	}
@@ -1785,10 +1853,7 @@ void FmSynthEngine::tickFirmware()
 		else if (v.state == VoiceState::Releasing)
 		{
 			v.releaseTicks++;
-			bool hw_active = false;
-			if (m_activeChip == CHIP_OPU) hw_active = m_opu.is_channel_active(i);
-			else if (m_activeChip == CHIP_OPZ) hw_active = m_opz.is_channel_active(i);
-			else hw_active = m_opll.is_channel_active(i);
+			bool hw_active = isSlotHwActive(i);
 
 			if (!hw_active && v.releaseTicks >= 4)
 			{
@@ -2234,7 +2299,23 @@ void FmSynthEngine::stepChipSample(float &out_l, float &out_r)
 			m_opllFxSampleAccum -= samples_per_fx_tick;
 			tickOpllFx();
 		}
-		m_opll.generate_stereo(m_panLeft.data(), m_panRight.data(), out_l, out_r);
+		float total_l = 0.0f;
+		float total_r = 0.0f;
+		for (uint32_t c = 0; c < OPLL_CHIP_COUNT; c++)
+		{
+			if (c > 0 && !isChipInstanceActive(c, OPLL_VOICES_PER_CHIP))
+				continue;
+			float cl = 0.0f, cr = 0.0f;
+			uint32_t base = c * OPLL_VOICES_PER_CHIP;
+			m_opll[c].generate_stereo(&m_panLeft[base], &m_panRight[base], cl, cr);
+			total_l += cl;
+			total_r += cr;
+		}
+		// Match OPU/OPZ loudness scaling (256 / 384 == 8192 / 12288)
+		static constexpr float kOpllGain = 1.0f / 384.0f;
+		out_l = softClip(total_l * kOpllGain);
+		out_r = softClip(total_r * kOpllGain);
+
 		for (uint32_t i = 0; i < OPLL_VOICES; i++)
 		{
 			auto &v = m_voices[i];
@@ -2255,16 +2336,39 @@ void FmSynthEngine::stepChipSample(float &out_l, float &out_r)
 
 	if (m_activeChip == CHIP_OPU)
 	{
-		float sum_l = 0.0f;
-		float sum_r = 0.0f;
-		m_opu.generate_stereo(m_panLeft.data(), m_panRight.data(), sum_l, sum_r);
+		float total_l = 0.0f;
+		float total_r = 0.0f;
+		for (uint32_t c = 0; c < OPU_CHIP_COUNT; c++)
+		{
+			if (c > 0 && !isChipInstanceActive(c, OPU_VOICES_PER_CHIP))
+				continue;
+			float cl = 0.0f, cr = 0.0f;
+			uint32_t base = c * OPU_VOICES_PER_CHIP;
+			m_opu[c].generate_stereo(&m_panLeft[base], &m_panRight[base], cl, cr);
+			total_l += cl;
+			total_r += cr;
+		}
 		static constexpr float kGain = 1.0f / 12288.0f;
-		out_l = softClip(sum_l * kGain);
-		out_r = softClip(sum_r * kGain);
+		out_l = softClip(total_l * kGain);
+		out_r = softClip(total_r * kGain);
 	}
 	else
 	{
-		m_opz.generate_stereo(m_panLeft.data(), m_panRight.data(), out_l, out_r);
+		float total_l = 0.0f;
+		float total_r = 0.0f;
+		for (uint32_t c = 0; c < OPZ_CHIP_COUNT; c++)
+		{
+			if (c > 0 && !isChipInstanceActive(c, OPZ_VOICES_PER_CHIP))
+				continue;
+			float cl = 0.0f, cr = 0.0f;
+			uint32_t base = c * OPZ_VOICES_PER_CHIP;
+			m_opz[c].generate_stereo(&m_panLeft[base], &m_panRight[base], cl, cr);
+			total_l += cl;
+			total_r += cr;
+		}
+		static constexpr float kGain = 1.0f / 12288.0f;
+		out_l = softClip(total_l * kGain);
+		out_r = softClip(total_r * kGain);
 	}
 }
 

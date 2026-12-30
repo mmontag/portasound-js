@@ -25,10 +25,16 @@ static constexpr uint32_t PSS480_PARAM_COUNT = 37;
 static constexpr uint32_t DSR2000_PARAM_COUNT = 82;
 static constexpr uint32_t OPLL_PARAM_COUNT = 33;
 static constexpr uint32_t MAX_BANK_VOICES = 100;
-static constexpr uint32_t MAX_VOICES = 12;
-static constexpr uint32_t OPU_VOICES = 12;
-static constexpr uint32_t OPZ_VOICES = 8;
-static constexpr uint32_t OPLL_VOICES = 9;
+static constexpr uint32_t OPU_VOICES_PER_CHIP = 12;
+static constexpr uint32_t OPZ_VOICES_PER_CHIP = 8;
+static constexpr uint32_t OPLL_VOICES_PER_CHIP = 9;
+static constexpr uint32_t OPU_CHIP_COUNT = 2;
+static constexpr uint32_t OPZ_CHIP_COUNT = 2;
+static constexpr uint32_t OPLL_CHIP_COUNT = 3;
+static constexpr uint32_t OPU_VOICES = OPU_VOICES_PER_CHIP * OPU_CHIP_COUNT;    // 24
+static constexpr uint32_t OPZ_VOICES = OPZ_VOICES_PER_CHIP * OPZ_CHIP_COUNT;    // 16
+static constexpr uint32_t OPLL_VOICES = OPLL_VOICES_PER_CHIP * OPLL_CHIP_COUNT; // 27
+static constexpr uint32_t MAX_VOICES = OPLL_VOICES;                             // 27
 static constexpr uint32_t NUM_MIDI_CHANNELS = 16;
 static constexpr uint32_t MONO_STACK_SIZE = 16;
 
@@ -217,6 +223,8 @@ private:
 	void applySlotPatchRegs(uint32_t slot_idx, int16_t program);
 
 	// Voice management
+	bool isSlotHwActive(uint32_t slot_idx) const;
+	bool isChipInstanceActive(uint32_t chip_idx, uint32_t voices_per_chip) const;
 	int allocateVoiceSlot(uint8_t midi_ch, uint8_t note, int exclude_slot);
 	void triggerVoiceSlot(uint32_t slot_idx, uint8_t midi_ch, uint8_t note, uint8_t velocity,
 	                      float detune_cents, float pan_offset, uint8_t opll_layer = 0);
@@ -273,9 +281,9 @@ private:
 	void stepChipSample(float &out_l, float &out_r);
 
 	SynthYmfmInterface m_intf;
-	ym3420 m_opu;
-	Ym2414Synth m_opz;
-	Ym2413Synth m_opll;
+	std::array<ym3420, OPU_CHIP_COUNT> m_opu;
+	std::array<Ym2414Synth, OPZ_CHIP_COUNT> m_opz;
+	std::array<Ym2413Synth, OPLL_CHIP_COUNT> m_opll;
 
 	uint32_t m_activeChip;
 	uint32_t m_hostSampleRate;

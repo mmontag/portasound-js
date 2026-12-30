@@ -15,7 +15,7 @@ export function getChipInfoForLayout(layoutKey) {
     return {
       chipId: CHIP_OPU,
       chipName: 'YM3420 OPU',
-      voices: 12,
+      voices: 24,
       label: 'Built-in Synth (YM3420 OPU)',
     };
   }
@@ -23,7 +23,7 @@ export function getChipInfoForLayout(layoutKey) {
     return {
       chipId: CHIP_OPLL,
       chipName: 'YM2420 OPLL',
-      voices: 9,
+      voices: 27,
       label: 'Built-in Synth (YM2420 OPLL)',
     };
   }
@@ -31,14 +31,14 @@ export function getChipInfoForLayout(layoutKey) {
     return {
       chipId: CHIP_OPLL,
       chipName: 'YM2413 OPLL',
-      voices: 9,
+      voices: 27,
       label: 'Built-in Synth (YM2413 OPLL)',
     };
   }
   return {
     chipId: CHIP_OPZ,
     chipName: 'YM2414 OPZ',
-    voices: 8,
+    voices: 16,
     label: 'Built-in Synth (YM2414 OPZ)',
   };
 }
