@@ -1,5 +1,6 @@
 import PortasoundSlider from './PortasoundSlider';
 import PortasoundButton from './PortasoundButton';
+import { ChorusSubgroup } from './ChorusSubgroup';
 import React from 'react';
 
 export function PSS480(p) {
@@ -20,9 +21,10 @@ export function PSS480(p) {
       <div className="param-subgroup">
         <h3 className="label">Low Freq Oscillator</h3>
         {[30, 31, 34].map(idx =>
-          <PortasoundSlider {...p.params[idx]} value={p.values[idx]} savedValue={p.savedValues[idx]} handleParamChange={p.handleParamChange}/>
+          <PortasoundSlider key={idx} {...p.params[idx]} value={p.values[idx]} savedValue={p.savedValues[idx]} handleParamChange={p.handleParamChange}/>
         )}
       </div>
+      <ChorusSubgroup chorus={p.chorus} onChorusChange={p.onChorusChange} />
       <div className="param-subgroup">
         <div className="button-column">
           <div className="button-container">

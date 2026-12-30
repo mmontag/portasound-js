@@ -1,6 +1,7 @@
 import PortasoundSlider from './PortasoundSlider';
 import React from 'react';
 import PortasoundButton from './PortasoundButton';
+import { ChorusSubgroup } from './ChorusSubgroup';
 
 const NUM_OPERATOR_PARAMS = 17;
 const FIRST_OPERATOR_PARAM_IDX = 14;
@@ -39,7 +40,7 @@ export function DSR2000(p) {
           <PortasoundSlider key={idx} {...p.params[idx]} value={p.values[idx]} savedValue={p.savedValues[idx]} handleParamChange={p.handleParamChange}/>
         )}
         <div className="button-column">
-          {[3, 4].map(idx =>
+          {[3].map(idx =>
             <PortasoundButton key={idx} {...p.params[idx]} value={p.values[idx]} handleParamChange={p.handleParamChange}/>
           )}
         </div>
@@ -50,6 +51,15 @@ export function DSR2000(p) {
           <PortasoundSlider key={idx} {...p.params[idx]} value={p.values[idx]} savedValue={p.savedValues[idx]} handleParamChange={p.handleParamChange}/>
         )}
       </div>
+      <ChorusSubgroup
+        chorus={p.chorus}
+        onChorusChange={p.onChorusChange}
+        presetUnison={{
+          value: p.values[4],
+          onChange: (val) => p.handleParamChange(4, val),
+          label: 'Unison (Chorus)',
+        }}
+      />
       <div className="param-subgroup">
         <div className="button-column">
           <div className="button-container">

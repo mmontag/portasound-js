@@ -1,6 +1,7 @@
 import React from 'react';
 import PortasoundSlider from './PortasoundSlider';
 import PortasoundButton from './PortasoundButton';
+import { ChorusSubgroup } from './ChorusSubgroup';
 import { OPLL_ROM_INSTRUMENT_NAMES, OPLL_FX_NAMES } from './portasound';
 
 const LAYER2_INSTRUMENT_NAMES = ['Off', ...OPLL_ROM_INSTRUMENT_NAMES];
@@ -24,7 +25,7 @@ export function PSSOpll(p) {
             />
           ))}
           <div className="button-column">
-            {[31, 32].map((idx) => (
+            {[31].map((idx) => (
               <PortasoundButton
                 key={idx}
                 {...p.params[idx]}
@@ -97,6 +98,7 @@ export function PSSOpll(p) {
             />
           ))}
         </div>
+        <ChorusSubgroup chorus={p.chorus} onChorusChange={p.onChorusChange} />
         <div className="param-subgroup">
           <div className="button-column">
             <div className="button-container">

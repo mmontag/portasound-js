@@ -22,6 +22,7 @@ import { PSS480 } from './PSS480';
 import { PSSOpll } from './PSSOpll';
 import { DSR2000 } from './DSR2000';
 import { TestBench } from './TestBench';
+import { DEFAULT_CHORUS_STATE } from './ChorusSubgroup';
 import { ConfirmDialog } from './ConfirmDialog';
 import { PianoKeyboard } from './PianoKeyboard';
 import {
@@ -128,6 +129,7 @@ class App extends React.Component {
       isDragOver: false,
       demoActiveNotes: new Set(),
       externalActiveNotes: new Set(),
+      chorus: { ...DEFAULT_CHORUS_STATE },
     };
   }
 
@@ -1004,6 +1006,30 @@ class App extends React.Component {
     this.setState({ externalActiveNotes: new Set() });
   };
 
+  handleChorusChange = (key, rawValue) => {
+    const limits = {
+      symphonic: 1,
+      symphonicRate: 40,
+      symphonicDepth: 50,
+      unison: 1,
+      unisonDetune: 50,
+    };
+    const max = limits[key];
+    if (max === undefined) return;
+    const value = Math.min(Math.max(Math.round(Number(rawValue) || 0), 0), max);
+
+    this.setState((prev) => {
+      if (prev.chorus[key] === value) return null;
+      return { chorus: { ...prev.chorus, [key]: value } };
+    });
+
+    if (key === 'symphonic') this.builtinSynth.setSymphonic(value);
+    else if (key === 'symphonicRate') this.builtinSynth.setSymphonicRate(value);
+    else if (key === 'symphonicDepth') this.builtinSynth.setSymphonicDepth(value);
+    else if (key === 'unison') this.builtinSynth.setUnison(value);
+    else if (key === 'unisonDetune') this.builtinSynth.setUnisonDetune(value);
+  };
+
   handleParamChange = (idx, rawValue) => {
     const { layoutKey, workingValues } = this.state;
     const layout = getLayout(layoutKey);
@@ -1039,6 +1065,7 @@ class App extends React.Component {
       isDragOver,
       demoActiveNotes,
       externalActiveNotes,
+      chorus,
     } = this.state;
 
     const layout = getLayout(layoutKey);
@@ -1056,10 +1083,7 @@ class App extends React.Component {
     const selectedHardware = !isBuiltin
       ? midiOutputs.find((o) => o.id === midiOutputId)
       : null;
-    const isOpllDual =
-      (layoutKey === 'pss140' || layoutKey === 'pss270') &&
-      (workingValues[27] > 0 || workingValues[32] > 0);
-    const voiceLabel = isOpllDual ? '4-voice dual' : `${chipInfo.voices}-voice`;
+    const voiceLabel = `${chipInfo.voices}-voice`;
     const keyboardDeviceLabel = isBuiltin
       ? `${chipInfo.chipName} · ${voiceLabel}`
       : selectedHardware
@@ -1220,6 +1244,8 @@ class App extends React.Component {
             handleParamChange={this.handleParamChange}
             toggleDemo={this.toggleDemo}
             demoPlaying={demoPlaying}
+            chorus={chorus}
+            onChorusChange={this.handleChorusChange}
           />
         )}
         <PianoKeyboard
