@@ -129,7 +129,7 @@ export function PSSOpll(p) {
             />
           ))}
           <div className="button-column">
-            {[4, 17, 19, 21, 23].map((idx) => (
+            {[4, 17, 19, 21].map((idx) => (
               <PortasoundButton
                 key={idx}
                 {...p.params[idx]}
@@ -167,7 +167,7 @@ export function PSSOpll(p) {
             />
           ))}
           <div className="button-column">
-            {[3, 16, 18, 20, 22].map((idx) => (
+            {[3, 16, 18, 20].map((idx) => (
               <PortasoundButton
                 key={idx}
                 {...p.params[idx]}
