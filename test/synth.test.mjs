@@ -414,19 +414,135 @@ describe('Built-in ymfm WASM Synth (OPU YM3420 & OPZ YM2414)', () => {
     assert.ok(rms(dualRom.left, 480) > 0.03);
     mod._synth_panic();
 
-    // Stereo Symphonic widens single-layer voice into L/R detuned pair
-    const symph = PSS270_FACTORY_PRESETS[0].values.slice();
-    symph[32] = 1; // Stereo Symphonic ON
-    loadPatch(mod, symph);
+    // 6. Authentic MN3206 Stereo Symphonic (zero voice cost, inverted-phase stereo matrix) & Unison
+    loadPatch(mod, PSS270_FACTORY_PRESETS[0].values);
+    mod._synth_set_symphonic(1);
+    mod._synth_set_symphonic_rate(20);  // 2.18 Hz hardware LFO
+    mod._synth_set_symphonic_depth(25); // 50% hardware MN3206 sweep
     mod._synth_note_on(15, 60, 127);
-    assert.equal(mod._synth_get_active_voices(), 2);
-    const wide = renderStereo(mod, 4800);
-    let diffSq = 0;
-    for (let i = 480; i < wide.left.length; i++) {
-      const d = wide.left[i] - wide.right[i];
-      diffSq += d * d;
+    assert.equal(mod._synth_get_active_voices(), 1, 'MN3206 Stereo Symphonic must consume zero extra voices');
+    const symphOut = renderStereo(mod, 9600);
+    let symphDiffSq = 0;
+    for (let i = 1440; i < symphOut.left.length; i++) {
+      const d = symphOut.left[i] - symphOut.right[i];
+      symphDiffSq += d * d;
     }
-    assert.ok(Math.sqrt(diffSq / (wide.left.length - 480)) > 0.005, 'Stereo Symphonic should produce stereo L/R width');
+    assert.ok(
+      Math.sqrt(symphDiffSq / (symphOut.left.length - 1440)) > 0.02,
+      'MN3206 Stereo Symphonic should generate strong inverted-phase L-R stereo width'
+    );
+    mod._synth_set_symphonic(0);
+    mod._synth_panic();
+
+    // Verify exact mono-sum wet cancellation (L = Dry - Wet, R = Dry + Wet => (L + R)/2 == Dry)
+    const dryMod = await createTestSynth(48000);
+    dryMod._synth_set_chip(2);
+    loadPatch(dryMod, sine);
+    dryMod._synth_note_on(15, 69, 96);
+    const dryRef = renderStereo(dryMod, 4800);
+
+    const wetMod = await createTestSynth(48000);
+    wetMod._synth_set_chip(2);
+    loadPatch(wetMod, sine);
+    wetMod._synth_set_symphonic(1);
+    wetMod._synth_set_symphonic_depth(25);
+    wetMod._synth_note_on(15, 69, 96);
+    const wetRef = renderStereo(wetMod, 4800);
+    let monoErrSq = 0;
+    let wetSideSq = 0;
+    for (let i = 1440; i < 4800; i++) {
+      const monoSum = 0.5 * (wetRef.left[i] + wetRef.right[i]);
+      const err = monoSum - dryRef.left[i];
+      monoErrSq += err * err;
+      const side = wetRef.right[i] - wetRef.left[i];
+      wetSideSq += side * side;
+    }
+    assert.ok(
+      Math.sqrt(monoErrSq / (4800 - 1440)) < 1e-6,
+      'Inverted-phase Stereo Symphonic matrix should cancel wet cleanly in mono sum'
+    );
+    assert.ok(
+      Math.sqrt(wetSideSq / (4800 - 1440)) > 0.05,
+      'Stereo Symphonic should produce strong side channel (R - L = 2*Wet)'
+    );
+
+    // Symphonic Depth = 0 suppresses wet signal; higher depth increases side energy
+    wetMod._synth_set_symphonic_depth(0);
+    const depthZero = renderStereo(wetMod, 4800);
+    let depthZeroSideSq = 0;
+    for (let i = 1440; i < 4800; i++) {
+      const side = depthZero.right[i] - depthZero.left[i];
+      depthZeroSideSq += side * side;
+    }
+    assert.ok(Math.sqrt(depthZeroSideSq / (4800 - 1440)) < 1e-5, 'Symphonic Depth=0 should produce zero wet side signal');
+
+    wetMod._synth_set_symphonic_depth(50);
+    wetMod._synth_set_symphonic_rate(38);
+    const depthMax = renderStereo(wetMod, 4800);
+    let depthMaxSideSq = 0;
+    for (let i = 1440; i < 4800; i++) {
+      const side = depthMax.right[i] - depthMax.left[i];
+      depthMaxSideSq += side * side;
+    }
+    assert.ok(
+      Math.sqrt(depthMaxSideSq / (4800 - 1440)) > Math.sqrt(wetSideSq / (4800 - 1440)),
+      'Symphonic Depth=50 should exceed nominal hardware Depth=25 side energy'
+    );
+
+    // Unison composes cleanly with OPLL dual-layer (4 slots/note, 6 notes = 24 voices without stealing)
+    mod._synth_set_unison(1);
+    mod._synth_set_unison_detune(0);
+    loadPatch(mod, sine);
+    mod._synth_reset();
+    mod._synth_set_chip(2);
+    loadPatch(mod, sine);
+    mod._synth_set_unison(1);
+    mod._synth_set_unison_detune(0);
+    mod._synth_note_on(15, 60, 110);
+    assert.equal(mod._synth_get_active_voices(), 2);
+    const uniZero = renderStereo(mod, 4800);
+    let uniZeroDiffSq = 0;
+    for (let i = 480; i < uniZero.left.length; i++) {
+      const d = uniZero.left[i] - uniZero.right[i];
+      uniZeroDiffSq += d * d;
+    }
+    assert.ok(Math.sqrt(uniZeroDiffSq / (uniZero.left.length - 480)) < 1e-4, 'Unison Detune=0 should have identical L/R');
+
+    // Live Unison detune update widens held voices immediately
+    mod._synth_set_unison_detune(25);
+    const uniWide = renderStereo(mod, 4800);
+    let uniWideDiffSq = 0;
+    for (let i = 480; i < uniWide.left.length; i++) {
+      const d = uniWide.left[i] - uniWide.right[i];
+      uniWideDiffSq += d * d;
+    }
+    assert.ok(Math.sqrt(uniWideDiffSq / (uniWide.left.length - 480)) > 0.02, 'Live Unison Detune=25 should widen held voices');
+    mod._synth_panic();
+
+    // 6 Dual-Layer + Unison notes on 3x OPLL -> 24 voices without stealing
+    loadPatch(mod, PSS270_FACTORY_PRESETS[2].values); // 02 Honky-Tonk Piano (dual-layer)
+    for (let note = 48; note < 54; note++) {
+      mod._synth_note_on(15, note, 100);
+    }
+    assert.equal(mod._synth_get_active_voices(), 24);
+    mod._synth_set_unison(0);
+    mod._synth_set_unison_detune(5);
+    mod._synth_panic();
+
+    // Unison also works on OPU (2x YM3420 = 24 voices -> 12 Unison notes without stealing)
+    mod._synth_set_chip(0);
+    loadPatch(mod, paramsPss480.map((p) => p.value));
+    mod._synth_set_unison(1);
+    mod._synth_set_unison_detune(12);
+    for (let note = 48; note < 60; note++) {
+      mod._synth_note_on(15, note, 100);
+    }
+    assert.equal(mod._synth_get_active_voices(), 24);
+    const opuUni = renderStereo(mod, 1024);
+    assert.ok(rms(opuUni.left, 128) > 0.05);
+    mod._synth_set_unison(0);
+    mod._synth_set_unison_detune(5);
+    mod._synth_set_chip(2);
     mod._synth_panic();
 
     // 5. Multitimbral OPLL demo (channels 0..14 use YM2413 built-in ROM 1..15 while ch 15 stays custom)

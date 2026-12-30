@@ -107,6 +107,21 @@ class YmfmSynthProcessor extends AudioWorkletProcessor {
       case 'writeReg':
         mod._synth_write_reg(msg.chipId | 0, msg.addr & 0xffff, msg.data & 0xff);
         break;
+      case 'setSymphonic':
+        mod._synth_set_symphonic(msg.enabled ? 1 : 0);
+        break;
+      case 'setSymphonicRate':
+        mod._synth_set_symphonic_rate(msg.value & 0xff);
+        break;
+      case 'setSymphonicDepth':
+        mod._synth_set_symphonic_depth(msg.value & 0xff);
+        break;
+      case 'setUnison':
+        mod._synth_set_unison(msg.enabled ? 1 : 0);
+        break;
+      case 'setUnisonDetune':
+        mod._synth_set_unison_detune(msg.cents & 0xff);
+        break;
       case 'noteOn':
         mod._synth_note_on(msg.channel & 0x0f, msg.note & 0x7f, msg.velocity & 0x7f);
         break;

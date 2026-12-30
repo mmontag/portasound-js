@@ -81,6 +81,13 @@ export class BuiltinSynth {
     this.pendingQueue = [];
     this.multitimbral = false;
     this.channelGmPrograms = new Int16Array(16).fill(-1);
+    this.chorusState = {
+      symphonic: 0,
+      symphonicRate: 20,
+      symphonicDepth: 25,
+      unison: 0,
+      unisonDetune: 5,
+    };
   }
 
   postOrQueue(msg) {
@@ -181,6 +188,7 @@ export class BuiltinSynth {
         const patch = resolvePatchValues(this.layoutKey, this.currentValues);
         node.port.postMessage({ type: 'setPatch', values: patch });
       }
+      this.syncChorusState(node);
       this.syncActiveChannelPrograms(node, chipId);
 
       while (this.pendingQueue.length > 0) {
@@ -296,6 +304,52 @@ export class BuiltinSynth {
       paramIdx,
       value,
     });
+  }
+
+  syncChorusState(node = this.workletNode) {
+    if (!node) return;
+    node.port.postMessage({ type: 'setSymphonic', enabled: Boolean(this.chorusState.symphonic) });
+    node.port.postMessage({ type: 'setSymphonicRate', value: this.chorusState.symphonicRate });
+    node.port.postMessage({ type: 'setSymphonicDepth', value: this.chorusState.symphonicDepth });
+    node.port.postMessage({ type: 'setUnison', enabled: Boolean(this.chorusState.unison) });
+    node.port.postMessage({ type: 'setUnisonDetune', cents: this.chorusState.unisonDetune });
+  }
+
+  setSymphonic(enabled) {
+    const val = enabled ? 1 : 0;
+    this.chorusState.symphonic = val;
+    if (this.workletNode) {
+      this.workletNode.port.postMessage({ type: 'setSymphonic', enabled: Boolean(val) });
+    }
+  }
+
+  setSymphonicRate(value) {
+    this.chorusState.symphonicRate = Math.min(Math.max(Number(value) || 0, 0), 40);
+    if (this.workletNode) {
+      this.workletNode.port.postMessage({ type: 'setSymphonicRate', value: this.chorusState.symphonicRate });
+    }
+  }
+
+  setSymphonicDepth(value) {
+    this.chorusState.symphonicDepth = Math.min(Math.max(Number(value) || 0, 0), 50);
+    if (this.workletNode) {
+      this.workletNode.port.postMessage({ type: 'setSymphonicDepth', value: this.chorusState.symphonicDepth });
+    }
+  }
+
+  setUnison(enabled) {
+    const val = enabled ? 1 : 0;
+    this.chorusState.unison = val;
+    if (this.workletNode) {
+      this.workletNode.port.postMessage({ type: 'setUnison', enabled: Boolean(val) });
+    }
+  }
+
+  setUnisonDetune(cents) {
+    this.chorusState.unisonDetune = Math.min(Math.max(Number(cents) || 0, 0), 50);
+    if (this.workletNode) {
+      this.workletNode.port.postMessage({ type: 'setUnisonDetune', cents: this.chorusState.unisonDetune });
+    }
   }
 
   writeRawReg(chipId, addr, data) {

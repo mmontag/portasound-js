@@ -60,6 +60,31 @@ void synth_write_reg(uint32_t chip_id, uint32_t addr, uint32_t data)
 	g_engine.writeRawReg(chip_id, static_cast<uint16_t>(addr & 0xFFFF), static_cast<uint8_t>(data & 0xFF));
 }
 
+void synth_set_symphonic(uint32_t enabled)
+{
+	g_engine.setSymphonic(enabled != 0);
+}
+
+void synth_set_symphonic_rate(uint32_t value)
+{
+	g_engine.setSymphonicRate(static_cast<uint8_t>(value & 0xFF));
+}
+
+void synth_set_symphonic_depth(uint32_t value)
+{
+	g_engine.setSymphonicDepth(static_cast<uint8_t>(value & 0xFF));
+}
+
+void synth_set_unison(uint32_t enabled)
+{
+	g_engine.setUnison(enabled != 0);
+}
+
+void synth_set_unison_detune(uint32_t cents)
+{
+	g_engine.setUnisonDetune(static_cast<uint8_t>(cents & 0xFF));
+}
+
 void synth_note_on(uint32_t midi_ch, uint32_t note, uint32_t velocity)
 {
 	g_engine.noteOn(static_cast<uint8_t>(midi_ch), static_cast<uint8_t>(note), static_cast<uint8_t>(velocity));

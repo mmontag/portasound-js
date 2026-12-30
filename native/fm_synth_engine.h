@@ -77,6 +77,53 @@ public:
 	bool is_channel_active(uint32_t ch) const;
 };
 
+// Authentic Yamaha PSS-270 Stereo Symphonic analog BBD chorus (IC5 MN3206 128-stage BBD,
+// IC6 MN3102 clock, IC7 NJM4558 2.18 Hz rounded-triangle LFO, IC8 2.53 kHz Q=2.1 Sallen-Key
+// reconstruction LPF + inverted-phase stereo matrix).
+class BbdSymphonicChorus
+{
+public:
+	static constexpr uint32_t kDelayBufSize = 2048;
+	static constexpr uint32_t kDelayMask = kDelayBufSize - 1u;
+
+	BbdSymphonicChorus();
+
+	void init(uint32_t sample_rate);
+	void reset();
+	void setEnabled(bool enabled) { m_enabled = enabled; }
+	void setRateParam(uint8_t value);  // 0..40, 20 = exact 2.18 Hz hardware LFO
+	void setDepthParam(uint8_t value); // 0..50, 25 = exact MN3206 1.0..3.74 ms sweep & wet mix
+	bool isEnabled() const { return m_enabled; }
+
+	void process(float &l, float &r);
+
+private:
+	void updateLfoInc();
+
+	std::array<float, kDelayBufSize> m_delayBuf;
+	uint32_t m_writeIdx;
+	uint32_t m_sampleRate;
+	float m_sampleRateF;
+
+	// Pre-BBD 1-pole anti-aliasing LPF (1.5 kOhm + 0.033 uF -> 3,215.2 Hz)
+	float m_preB0, m_preB1, m_preA1;
+	float m_preX1, m_preY1;
+
+	// Post-BBD 2-pole Sallen-Key reconstruction LPF (22k/22k/12nF/680pF -> 2,533.1 Hz, Q = 2.1004)
+	float m_postB0, m_postB1, m_postB2, m_postA1, m_postA2;
+	float m_postX1, m_postX2, m_postY1, m_postY2;
+
+	// LFO & smooth bypass crossfade
+	double m_lfoPhase;
+	double m_lfoInc;
+	float m_wetEnv;
+	float m_envStep;
+	bool m_enabled;
+	bool m_bufferCleared;
+	uint8_t m_rateParam;
+	uint8_t m_depthParam;
+};
+
 // Firmware-equivalent 16-channel multitimbral MIDI synthesizer engine for YM3420 (OPU), YM2414 (OPZ), and YM2413 (OPLL).
 class FmSynthEngine
 {
@@ -98,6 +145,13 @@ public:
 	void setPatch(const uint8_t *values, uint32_t count);
 	void setParam(uint32_t param_idx, uint8_t value);
 	void writeRawReg(uint32_t chip_id, uint16_t addr, uint8_t data);
+
+	// Built-in Chorus controls (MN3206 Stereo Symphonic + Unison dual-voice detune)
+	void setSymphonic(bool enabled);
+	void setSymphonicRate(uint8_t value);
+	void setSymphonicDepth(uint8_t value);
+	void setUnison(bool enabled);
+	void setUnisonDetune(uint8_t cents);
 
 	// Standard MIDI channel voice & mode events
 	void noteOn(uint8_t midi_ch, uint8_t note, uint8_t velocity);
@@ -203,14 +257,17 @@ private:
 	{
 		return m_activeChip == CHIP_OPZ && isChannelLivePatch(midi_ch) && m_dsrParams[3] != 0;
 	}
-	bool isChorusEnabledForChannel(uint8_t midi_ch) const
+	bool isUnisonEnabledForChannel(uint8_t midi_ch) const
 	{
-		return m_activeChip == CHIP_OPZ && isChannelLivePatch(midi_ch) && m_dsrParams[4] != 0;
+		if (!isChannelLivePatch(midi_ch))
+			return false;
+		if (m_activeChip == CHIP_OPZ)
+			return m_dsrParams[4] != 0;
+		return m_unisonEnabled;
 	}
 	bool isOpllDualLayerForChannel(uint8_t midi_ch) const
 	{
-		return m_activeChip == CHIP_OPLL && isChannelLivePatch(midi_ch) &&
-		       (m_opllParams[27] != 0 || m_opllParams[32] != 0);
+		return m_activeChip == CHIP_OPLL && isChannelLivePatch(midi_ch) && (m_opllParams[27] != 0);
 	}
 
 	const uint8_t *getPssPatch(int16_t program) const;
@@ -225,7 +282,7 @@ private:
 	// Voice management
 	bool isSlotHwActive(uint32_t slot_idx) const;
 	bool isChipInstanceActive(uint32_t chip_idx, uint32_t voices_per_chip) const;
-	int allocateVoiceSlot(uint8_t midi_ch, uint8_t note, int exclude_slot);
+	int allocateVoiceSlot(uint8_t midi_ch, uint8_t note, uint32_t exclude_mask);
 	void triggerVoiceSlot(uint32_t slot_idx, uint8_t midi_ch, uint8_t note, uint8_t velocity,
 	                      float detune_cents, float pan_offset, uint8_t opll_layer = 0);
 	void startVoiceImmediate(uint32_t slot_idx, uint8_t midi_ch, uint8_t note, uint8_t velocity,
@@ -321,6 +378,11 @@ private:
 	float m_prevR;
 	float m_currL;
 	float m_currR;
+
+	// Post-synth MN3206 Stereo Symphonic BBD & Unison detune settings
+	BbdSymphonicChorus m_symphonic;
+	bool m_unisonEnabled;
+	uint8_t m_unisonDetuneCents;
 };
 
 } // namespace portasound

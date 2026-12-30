@@ -237,6 +237,185 @@ void Ym2413Synth::generate_stereo(const float *pan_left, const float *pan_right,
 }
 
 // ============================================================================
+// BbdSymphonicChorus (Yamaha PSS-270 MN3206 / MN3102 / NJM4558 Stereo Symphonic)
+// ============================================================================
+
+BbdSymphonicChorus::BbdSymphonicChorus()
+	: m_delayBuf{},
+	  m_writeIdx(0),
+	  m_sampleRate(48000),
+	  m_sampleRateF(48000.0f),
+	  m_preB0(1.0f), m_preB1(0.0f), m_preA1(0.0f),
+	  m_preX1(0.0f), m_preY1(0.0f),
+	  m_postB0(1.0f), m_postB1(0.0f), m_postB2(0.0f), m_postA1(0.0f), m_postA2(0.0f),
+	  m_postX1(0.0f), m_postX2(0.0f), m_postY1(0.0f), m_postY2(0.0f),
+	  m_lfoPhase(0.0),
+	  m_lfoInc(2.18 / 48000.0),
+	  m_wetEnv(0.0f),
+	  m_envStep(1.0f / (0.015f * 48000.0f)),
+	  m_enabled(false),
+	  m_bufferCleared(true),
+	  m_rateParam(20),
+	  m_depthParam(25)
+{
+	init(48000);
+}
+
+void BbdSymphonicChorus::init(uint32_t sample_rate)
+{
+	m_sampleRate = (sample_rate >= 8000 && sample_rate <= 192000) ? sample_rate : 48000;
+	m_sampleRateF = static_cast<float>(m_sampleRate);
+	m_envStep = 1.0f / std::max(1.0f, 0.015f * m_sampleRateF);
+
+	// Pre-BBD 1-pole anti-aliasing LPF: 1.5 kOhm + 0.033 uF -> fc = 3,215.2 Hz
+	double pre_fc = std::min(3215.2, 0.45 * static_cast<double>(m_sampleRate));
+	double pre_k = std::tan(static_cast<double>(kPi) * pre_fc / static_cast<double>(m_sampleRate));
+	double pre_norm = 1.0 / (1.0 + pre_k);
+	m_preB0 = static_cast<float>(pre_k * pre_norm);
+	m_preB1 = m_preB0;
+	m_preA1 = static_cast<float>((pre_k - 1.0) * pre_norm);
+
+	// Post-BBD 2-pole Sallen-Key LPF (IC8): R1=R2=22 kOhm, C1=12 nF, C2=680 pF -> fc = 2,533.1 Hz, Q = 2.1004
+	double post_fc = std::min(2533.1, 0.45 * static_cast<double>(m_sampleRate));
+	double w0 = 2.0 * static_cast<double>(kPi) * post_fc / static_cast<double>(m_sampleRate);
+	double cos_w0 = std::cos(w0);
+	double alpha = std::sin(w0) / (2.0 * 2.10042);
+	double a0 = 1.0 + alpha;
+	double inv_a0 = 1.0 / a0;
+	m_postB0 = static_cast<float>((1.0 - cos_w0) * 0.5 * inv_a0);
+	m_postB1 = static_cast<float>((1.0 - cos_w0) * inv_a0);
+	m_postB2 = m_postB0;
+	m_postA1 = static_cast<float>((-2.0 * cos_w0) * inv_a0);
+	m_postA2 = static_cast<float>((1.0 - alpha) * inv_a0);
+
+	updateLfoInc();
+	reset();
+}
+
+void BbdSymphonicChorus::reset()
+{
+	m_delayBuf.fill(0.0f);
+	m_writeIdx = 0;
+	m_preX1 = m_preY1 = 0.0f;
+	m_postX1 = m_postX2 = m_postY1 = m_postY2 = 0.0f;
+	m_lfoPhase = 0.0;
+	m_wetEnv = 0.0f;
+	m_bufferCleared = true;
+}
+
+void BbdSymphonicChorus::updateLfoInc()
+{
+	// Piecewise log curve centered at exact IC7 NJM4558 hardware frequency (2.18 Hz at param 20):
+	//   0 -> 0.30 Hz, 20 -> 2.18 Hz, 40 -> 8.00 Hz
+	double freq_hz;
+	if (m_rateParam <= 20)
+		freq_hz = 0.30 * std::pow(2.18 / 0.30, static_cast<double>(m_rateParam) / 20.0);
+	else
+		freq_hz = 2.18 * std::pow(8.00 / 2.18, static_cast<double>(m_rateParam - 20) / 20.0);
+	m_lfoInc = freq_hz / static_cast<double>(m_sampleRate);
+}
+
+void BbdSymphonicChorus::setRateParam(uint8_t value)
+{
+	m_rateParam = clampU8(value, 0, 40);
+	updateLfoInc();
+}
+
+void BbdSymphonicChorus::setDepthParam(uint8_t value)
+{
+	m_depthParam = clampU8(value, 0, 50);
+}
+
+void BbdSymphonicChorus::process(float &l, float &r)
+{
+	if (m_enabled)
+	{
+		if (m_wetEnv < 1.0f)
+			m_wetEnv = std::min(1.0f, m_wetEnv + m_envStep);
+	}
+	else
+	{
+		if (m_wetEnv > 0.0f)
+			m_wetEnv = std::max(0.0f, m_wetEnv - m_envStep);
+	}
+
+	if (!m_enabled && m_wetEnv <= 0.0f)
+	{
+		if (!m_bufferCleared)
+		{
+			m_delayBuf.fill(0.0f);
+			m_preX1 = m_preY1 = 0.0f;
+			m_postX1 = m_postX2 = m_postY1 = m_postY2 = 0.0f;
+			m_bufferCleared = true;
+		}
+		return;
+	}
+	m_bufferCleared = false;
+
+	// Mono BBD input + 1-pole pre-emphasis/anti-aliasing LPF (3,215.2 Hz)
+	float mono = 0.5f * (l + r);
+	float pre = m_preB0 * mono + m_preB1 * m_preX1 - m_preA1 * m_preY1;
+	m_preX1 = mono;
+	m_preY1 = pre;
+
+	m_delayBuf[m_writeIdx] = pre;
+
+	// IC7 NJM4558 RC relaxation oscillator: exact exponential rounded triangle wave in [0, 1]
+	m_lfoPhase += m_lfoInc;
+	if (m_lfoPhase >= 1.0)
+		m_lfoPhase -= 1.0;
+	float p = static_cast<float>(m_lfoPhase);
+	float lfo;
+	if (p < 0.5f)
+	{
+		float u = p * 2.0f;
+		lfo = 2.0f - 2.0f * std::exp(-0.69314718f * u);
+	}
+	else
+	{
+		float u = (p - 0.5f) * 2.0f;
+		lfo = 2.0f * std::exp(-0.69314718f * u) - 1.0f;
+	}
+
+	// MN3206 128-stage BBD delay sweep:
+	//   depthParam = 25 (depthNorm = 1.0): exact 1.00 .. 3.74 ms sweep, wetGain = 0.65
+	//   depthParam = 50 (depthNorm = 2.0): wide  0.60 .. 6.08 ms sweep, wetGain = 0.90
+	float depth_norm = static_cast<float>(m_depthParam) / 25.0f;
+	float center_ms = 2.37f + (depth_norm - 1.0f) * 0.97f;
+	float half_sweep_ms = 1.37f * depth_norm;
+	float delay_ms = center_ms + (lfo * 2.0f - 1.0f) * half_sweep_ms;
+	float delay_samples = std::clamp(delay_ms * 0.001f * m_sampleRateF, 2.0f, static_cast<float>(kDelayBufSize - 4));
+
+	// 4-point Hermite cubic fractional-delay interpolation
+	uint32_t d_int = static_cast<uint32_t>(delay_samples);
+	float frac = delay_samples - static_cast<float>(d_int);
+	float ym1 = m_delayBuf[(m_writeIdx - d_int + 1u) & kDelayMask];
+	float y0  = m_delayBuf[(m_writeIdx - d_int) & kDelayMask];
+	float y1  = m_delayBuf[(m_writeIdx - d_int - 1u) & kDelayMask];
+	float y2  = m_delayBuf[(m_writeIdx - d_int - 2u) & kDelayMask];
+	float c0 = y0;
+	float c1 = 0.5f * (y1 - ym1);
+	float c2 = ym1 - 2.5f * y0 + 2.0f * y1 - 0.5f * y2;
+	float c3 = 0.5f * (y2 - ym1) + 1.5f * (y0 - y1);
+	float delayed = ((c3 * frac + c2) * frac + c1) * frac + c0;
+	m_writeIdx = (m_writeIdx + 1u) & kDelayMask;
+
+	// Post-BBD 2-pole Sallen-Key reconstruction LPF (2,533.1 Hz, Q = 2.10)
+	float post = m_postB0 * delayed + m_postB1 * m_postX1 + m_postB2 * m_postX2
+	           - m_postA1 * m_postY1 - m_postA2 * m_postY2;
+	m_postX2 = m_postX1;
+	m_postX1 = delayed;
+	m_postY2 = m_postY1;
+	m_postY1 = post;
+
+	// Inverted-phase stereo matrix (IC8 unity inverter + 8.2k dry / 6.8k wet summing)
+	float wet_gain = (depth_norm <= 1.0f) ? (0.65f * depth_norm) : (0.65f + 0.25f * (depth_norm - 1.0f));
+	float wet = post * m_wetEnv * wet_gain;
+	l = softClip(l - wet);
+	r = softClip(r + wet);
+}
+
+// ============================================================================
 // FmSynthEngine
 // ============================================================================
 
@@ -260,7 +439,9 @@ FmSynthEngine::FmSynthEngine()
 	  m_prevL(0.0f),
 	  m_prevR(0.0f),
 	  m_currL(0.0f),
-	  m_currR(0.0f)
+	  m_currR(0.0f),
+	  m_unisonEnabled(false),
+	  m_unisonDetuneCents(5)
 {
 	initDefaultPatches();
 	reset();
@@ -283,6 +464,7 @@ void FmSynthEngine::updateSampleRateTiming()
 void FmSynthEngine::init(uint32_t host_sample_rate)
 {
 	m_hostSampleRate = (host_sample_rate >= 8000 && host_sample_rate <= 192000) ? host_sample_rate : 48000;
+	m_symphonic.init(m_hostSampleRate);
 	updateSampleRateTiming();
 	reset();
 }
@@ -321,6 +503,7 @@ void FmSynthEngine::reset()
 	m_lastWrittenAmd = 255;
 	m_resamplePhase = 0.0;
 	m_prevL = m_prevR = m_currL = m_currR = 0.0f;
+	m_symphonic.reset();
 
 	applyFullPatchToChip();
 }
@@ -744,6 +927,46 @@ void FmSynthEngine::writeRawReg(uint32_t chip_id, uint16_t addr, uint8_t data)
 	{
 		for (auto &chip : m_opz)
 			chip.write_reg(static_cast<uint8_t>(addr & 0xFF), data);
+	}
+}
+
+void FmSynthEngine::setSymphonic(bool enabled)
+{
+	m_symphonic.setEnabled(enabled);
+}
+
+void FmSynthEngine::setSymphonicRate(uint8_t value)
+{
+	m_symphonic.setRateParam(value);
+}
+
+void FmSynthEngine::setSymphonicDepth(uint8_t value)
+{
+	m_symphonic.setDepthParam(value);
+}
+
+void FmSynthEngine::setUnison(bool enabled)
+{
+	m_unisonEnabled = enabled;
+}
+
+void FmSynthEngine::setUnisonDetune(uint8_t cents)
+{
+	m_unisonDetuneCents = clampU8(cents, 0, 50);
+	float detune = static_cast<float>(m_unisonDetuneCents);
+	uint32_t n = maxVoices();
+	for (uint32_t i = 0; i < n; i++)
+	{
+		auto &v = m_voices[i];
+		if (v.state != VoiceState::Free && v.voiceProgram < 0 && v.panOffset != 0.0f)
+		{
+			v.detuneCents = (v.panOffset < 0.0f) ? -detune : +detune;
+			updateVoicePitch(i);
+		}
+		if (v.state == VoiceState::Damping && v.pending.valid && v.pending.panOffset != 0.0f)
+		{
+			v.pending.detuneCents = (v.pending.panOffset < 0.0f) ? -detune : +detune;
+		}
 	}
 }
 
@@ -1484,14 +1707,14 @@ bool FmSynthEngine::isChipInstanceActive(uint32_t chip_idx, uint32_t voices_per_
 	return false;
 }
 
-int FmSynthEngine::allocateVoiceSlot(uint8_t midi_ch, uint8_t note, int exclude_slot)
+int FmSynthEngine::allocateVoiceSlot(uint8_t midi_ch, uint8_t note, uint32_t exclude_mask)
 {
 	uint32_t n = maxVoices();
 
 	// 1. Prefer reusing a slot already holding the exact same (midiChannel, note)
 	for (uint32_t i = 0; i < n; i++)
 	{
-		if (static_cast<int>(i) == exclude_slot)
+		if ((exclude_mask & (1u << i)) != 0)
 			continue;
 		if (m_voices[i].state != VoiceState::Free)
 		{
@@ -1508,7 +1731,7 @@ int FmSynthEngine::allocateVoiceSlot(uint8_t midi_ch, uint8_t note, int exclude_
 	int16_t wanted_prog = m_midiChannels[midi_ch & 0x0F].program;
 	for (uint32_t i = 0; i < n; i++)
 	{
-		if (static_cast<int>(i) == exclude_slot)
+		if ((exclude_mask & (1u << i)) != 0)
 			continue;
 		if (m_voices[i].state == VoiceState::Free)
 		{
@@ -1526,7 +1749,7 @@ int FmSynthEngine::allocateVoiceSlot(uint8_t midi_ch, uint8_t note, int exclude_
 	int64_t best_score = -1;
 	for (uint32_t i = 0; i < n; i++)
 	{
-		if (static_cast<int>(i) == exclude_slot)
+		if ((exclude_mask & (1u << i)) != 0)
 			continue;
 		const auto &v = m_voices[i];
 		int64_t score = 0;
@@ -1928,12 +2151,13 @@ void FmSynthEngine::noteOn(uint8_t midi_ch, uint8_t note, uint8_t velocity)
 			mc.monoVelocities[MONO_STACK_SIZE - 1] = velocity;
 		}
 
-		bool use_chorus = isChorusEnabledForChannel(midi_ch);
+		bool use_unison = isUnisonEnabledForChannel(midi_ch);
+		float detune = static_cast<float>(m_unisonDetuneCents);
 		bool legato = (mc.monoStackLen > 1) && (m_voices[0].state == VoiceState::Active) &&
 		              (m_voices[0].midiChannel == midi_ch);
 		if (legato)
 		{
-			uint32_t pairs = use_chorus ? 2u : 1u;
+			uint32_t pairs = use_unison ? 2u : 1u;
 			for (uint32_t s = 0; s < pairs; s++)
 			{
 				m_voices[s].midiNote = note;
@@ -1944,10 +2168,10 @@ void FmSynthEngine::noteOn(uint8_t midi_ch, uint8_t note, uint8_t velocity)
 			return;
 		}
 
-		if (use_chorus)
+		if (use_unison)
 		{
-			triggerVoiceSlot(0, midi_ch, note, velocity, -6.0f, -0.55f);
-			triggerVoiceSlot(1, midi_ch, note, velocity, +6.0f, +0.55f);
+			triggerVoiceSlot(0, midi_ch, note, velocity, -detune, -0.55f);
+			triggerVoiceSlot(1, midi_ch, note, velocity, +detune, +0.55f);
 		}
 		else
 		{
@@ -1958,34 +2182,57 @@ void FmSynthEngine::noteOn(uint8_t midi_ch, uint8_t note, uint8_t velocity)
 		return;
 	}
 
-	// Polyphonic mode (with optional DSR-2000 Chorus or OPLL Dual Layer / Stereo Symphonic)
-	if (isChorusEnabledForChannel(midi_ch))
+	// Polyphonic mode (composable Unison across all chips + OPLL Dual Layer)
+	bool use_unison = isUnisonEnabledForChannel(midi_ch);
+	float detune = static_cast<float>(m_unisonDetuneCents);
+	uint32_t used_mask = 0;
+
+	if (m_activeChip == CHIP_OPLL)
 	{
-		int slot_a = allocateVoiceSlot(midi_ch, note, -1);
-		int slot_b = allocateVoiceSlot(midi_ch, note, slot_a);
-		if (slot_a >= 0)
-			triggerVoiceSlot(static_cast<uint32_t>(slot_a), midi_ch, note, velocity, -6.0f, -0.55f);
-		if (slot_b >= 0)
-			triggerVoiceSlot(static_cast<uint32_t>(slot_b), midi_ch, note, velocity, +6.0f, +0.55f);
+		uint8_t num_layers = isOpllDualLayerForChannel(midi_ch) ? 2u : 1u;
+		for (uint8_t layer = 0; layer < num_layers; layer++)
+		{
+			if (use_unison)
+			{
+				int slot_a = allocateVoiceSlot(midi_ch, note, used_mask);
+				if (slot_a >= 0)
+				{
+					used_mask |= (1u << static_cast<uint32_t>(slot_a));
+					triggerVoiceSlot(static_cast<uint32_t>(slot_a), midi_ch, note, velocity, -detune, -0.55f, layer);
+				}
+				int slot_b = allocateVoiceSlot(midi_ch, note, used_mask);
+				if (slot_b >= 0)
+				{
+					used_mask |= (1u << static_cast<uint32_t>(slot_b));
+					triggerVoiceSlot(static_cast<uint32_t>(slot_b), midi_ch, note, velocity, +detune, +0.55f, layer);
+				}
+			}
+			else
+			{
+				int slot = allocateVoiceSlot(midi_ch, note, used_mask);
+				if (slot >= 0)
+				{
+					used_mask |= (1u << static_cast<uint32_t>(slot));
+					triggerVoiceSlot(static_cast<uint32_t>(slot), midi_ch, note, velocity, 0.0f, 0.0f, layer);
+				}
+			}
+		}
 	}
-	else if (isOpllDualLayerForChannel(midi_ch))
+	else if (use_unison)
 	{
-		bool has_layer2 = (m_opllParams[27] != 0);
-		bool stereo = (m_opllParams[32] != 0);
-		int slot_a = allocateVoiceSlot(midi_ch, note, -1);
-		int slot_b = allocateVoiceSlot(midi_ch, note, slot_a);
-		float detune_a = stereo ? (has_layer2 ? -3.5f : -5.5f) : 0.0f;
-		float detune_b = stereo ? (has_layer2 ? +3.5f : +5.5f) : 0.0f;
-		float pan_a = stereo ? -0.50f : 0.0f;
-		float pan_b = stereo ? +0.50f : 0.0f;
+		int slot_a = allocateVoiceSlot(midi_ch, note, 0);
 		if (slot_a >= 0)
-			triggerVoiceSlot(static_cast<uint32_t>(slot_a), midi_ch, note, velocity, detune_a, pan_a, 0);
+		{
+			used_mask |= (1u << static_cast<uint32_t>(slot_a));
+			triggerVoiceSlot(static_cast<uint32_t>(slot_a), midi_ch, note, velocity, -detune, -0.55f);
+		}
+		int slot_b = allocateVoiceSlot(midi_ch, note, used_mask);
 		if (slot_b >= 0)
-			triggerVoiceSlot(static_cast<uint32_t>(slot_b), midi_ch, note, velocity, detune_b, pan_b, has_layer2 ? 1 : 0);
+			triggerVoiceSlot(static_cast<uint32_t>(slot_b), midi_ch, note, velocity, +detune, +0.55f);
 	}
 	else
 	{
-		int slot = allocateVoiceSlot(midi_ch, note, -1);
+		int slot = allocateVoiceSlot(midi_ch, note, 0);
 		if (slot >= 0)
 			triggerVoiceSlot(static_cast<uint32_t>(slot), midi_ch, note, velocity, 0.0f, 0.0f, 0);
 	}
@@ -2016,7 +2263,7 @@ void FmSynthEngine::noteOff(uint8_t midi_ch, uint8_t note)
 			}
 		}
 
-		uint32_t pairs = isChorusEnabledForChannel(midi_ch) ? 2u : 1u;
+		uint32_t pairs = isUnisonEnabledForChannel(midi_ch) ? 2u : 1u;
 		if (mc.monoStackLen > 0)
 		{
 			uint8_t prev_note = mc.monoStack[mc.monoStackLen - 1];
@@ -2385,8 +2632,11 @@ void FmSynthEngine::render(float *out_left, float *out_right, uint32_t num_frame
 		}
 
 		float frac = static_cast<float>(m_resamplePhase);
-		out_left[i] = m_prevL + (m_currL - m_prevL) * frac;
-		out_right[i] = m_prevR + (m_currR - m_prevR) * frac;
+		float out_l = m_prevL + (m_currL - m_prevL) * frac;
+		float out_r = m_prevR + (m_currR - m_prevR) * frac;
+		m_symphonic.process(out_l, out_r);
+		out_left[i] = out_l;
+		out_right[i] = out_r;
 
 		m_resamplePhase += m_resampleStep;
 	}
