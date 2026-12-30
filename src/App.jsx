@@ -148,6 +148,7 @@ class App extends React.Component {
     window.addEventListener('drop', this.handleWindowDrop);
     window.addEventListener('blur', this.handleWindowDragReset);
     window.addEventListener('keydown', this.handleWindowDragKeyDown);
+    window.addEventListener('keydown', this.handlePresetHotkey);
     this.scheduleStatusClear();
   }
 
@@ -171,6 +172,7 @@ class App extends React.Component {
     window.removeEventListener('drop', this.handleWindowDrop);
     window.removeEventListener('blur', this.handleWindowDragReset);
     window.removeEventListener('keydown', this.handleWindowDragKeyDown);
+    window.removeEventListener('keydown', this.handlePresetHotkey);
     this.detachMidiInputs();
     if (this.midiAccess) {
       this.midiAccess.onstatechange = null;
@@ -427,8 +429,7 @@ class App extends React.Component {
     });
   };
 
-  handlePresetChange = (e) => {
-    const nextPresetId = e.target.value;
+  selectPresetById = (nextPresetId) => {
     if (nextPresetId === this.getActivePresetId()) return;
 
     this.guardUnsavedChanges(() => {
@@ -454,6 +455,46 @@ class App extends React.Component {
         }
       );
     });
+  };
+
+  stepPreset = (delta) => {
+    const { layoutKey, presetsByLayout } = this.state;
+    const allPresets = [
+      ...getFactoryPresets(layoutKey),
+      ...(presetsByLayout[layoutKey] || []),
+    ];
+    if (allPresets.length <= 1) return;
+
+    const currentId = this.getActivePresetId();
+    const currentIndex = allPresets.findIndex((p) => p.id === currentId);
+    const startIndex = currentIndex >= 0 ? currentIndex : 0;
+    const nextIndex = (((startIndex + delta) % allPresets.length) + allPresets.length) % allPresets.length;
+    this.selectPresetById(allPresets[nextIndex].id);
+  };
+
+  handlePresetHotkey = (e) => {
+    if (e.metaKey || e.ctrlKey || e.altKey) return;
+    if (document.querySelector('dialog[open]')) return;
+
+    const target = e.target;
+    if (target && target instanceof HTMLElement) {
+      if (target.isContentEditable) return;
+      const tag = target.tagName;
+      if (tag === 'TEXTAREA') return;
+      if (tag === 'INPUT' && target.type !== 'range') return;
+    }
+
+    if (e.key === '[' || e.code === 'BracketLeft') {
+      e.preventDefault();
+      this.stepPreset(-1);
+    } else if (e.key === ']' || e.code === 'BracketRight') {
+      e.preventDefault();
+      this.stepPreset(1);
+    }
+  };
+
+  handlePresetChange = (e) => {
+    this.selectPresetById(e.target.value);
   };
 
   handleLayoutChange = (e) => {
