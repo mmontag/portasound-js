@@ -115,7 +115,7 @@ class App extends React.Component {
 
     this.state = {
       midiOutputs: [], // For UI/display only; midiAccess.outputs converted to array
-      midiOutputId: BUILTIN_SYNTH_ID,
+      midiOutputId: '', // Optional hardware MIDI output ('' = None)
       layoutKey,
       presetsByLayout: store.presets,
       activePresetByLayout: store.activePresetByLayout,
@@ -193,10 +193,6 @@ class App extends React.Component {
     }
   };
 
-  isBuiltinSynthActive = (midiOutputId = this.state.midiOutputId) => {
-    return midiOutputId === BUILTIN_SYNTH_ID;
-  };
-
   getActivePresetId = (state = this.state) => {
     return state.activePresetByLayout[state.layoutKey] || INIT_PRESET_ID;
   };
@@ -224,15 +220,21 @@ class App extends React.Component {
     );
   };
 
-  getMidiOutput = (midiOutputId = this.state.midiOutputId) => {
-    if (this.isBuiltinSynthActive(midiOutputId)) return null;
-    if (!this.midiAccess || !midiOutputId) return null;
+  getMidiOutput = (
+    layoutKey = this.state.layoutKey,
+    midiOutputId = this.state.midiOutputId
+  ) => {
+    const layout = getLayout(layoutKey);
+    if (!layout.hasHardwareMidi) return null;
+    if (!this.midiAccess || !midiOutputId || midiOutputId === BUILTIN_SYNTH_ID) return null;
     return this.midiAccess.outputs.get(midiOutputId) || null;
   };
 
   sendCurrentSysex = (layoutKey, values, immediate = false, midiOutputOverride = undefined) => {
     const layout = getLayout(layoutKey);
-    const output = midiOutputOverride !== undefined ? midiOutputOverride : this.getMidiOutput();
+    if (!layout.hasHardwareMidi) return;
+    const output =
+      midiOutputOverride !== undefined ? midiOutputOverride : this.getMidiOutput(layoutKey);
     if (!output) return;
     if (immediate) {
       layout.sendSysexImmediate(output, values);
@@ -242,15 +244,12 @@ class App extends React.Component {
   };
 
   syncOutputPatch = (layoutKey, values, { layoutChanged = false } = {}) => {
-    if (this.isBuiltinSynthActive()) {
-      if (layoutChanged) {
-        this.builtinSynth.setLayout(layoutKey, values);
-      } else {
-        this.builtinSynth.applyAllParams(layoutKey, values);
-      }
+    if (layoutChanged) {
+      this.builtinSynth.setLayout(layoutKey, values);
     } else {
-      this.sendCurrentSysex(layoutKey, values, true);
+      this.builtinSynth.applyAllParams(layoutKey, values);
     }
+    this.sendCurrentSysex(layoutKey, values, true);
   };
 
   persistStore = (layoutKey, presetsByLayout, activePresetByLayout) => {
@@ -678,34 +677,15 @@ class App extends React.Component {
   };
 
   updateMidiOutput = (midiOutputId) => {
-    this.demoPlayToken += 1;
-    const wasPlaying = this.demoPlayer.stop();
-    this.builtinSynth.setMultitimbral(false);
-    if (wasPlaying || this.state.demoPlaying) {
-      this.demoNoteCounts.clear();
-      this.setState({ demoPlaying: false, demoActiveNotes: new Set() });
-    }
-
-    const useBuiltin = this.isBuiltinSynthActive(midiOutputId);
-    const output = useBuiltin ? null : this.getMidiOutput(midiOutputId);
-    const resolvedId = useBuiltin || output ? midiOutputId : BUILTIN_SYNTH_ID;
-    const isBuiltin = resolvedId === BUILTIN_SYNTH_ID;
+    const normalized = !midiOutputId || midiOutputId === BUILTIN_SYNTH_ID ? '' : midiOutputId;
+    const rawOutput =
+      normalized && this.midiAccess ? this.midiAccess.outputs.get(normalized) || null : null;
+    const resolvedId = rawOutput ? normalized : '';
 
     this.setState({ midiOutputId: resolvedId });
 
-    if (isBuiltin) {
-      this.demoPlayer.setTarget(this.builtinSynth, {
-        filterDrums: true,
-        allowProgramChange: false,
-      });
-      this.builtinSynth.setLayout(this.state.layoutKey, this.state.workingValues);
-    } else {
-      this.builtinSynth.panic();
-      this.demoPlayer.setTarget(output, {
-        filterDrums: false,
-        allowProgramChange: true,
-      });
-      this.sendCurrentSysex(this.state.layoutKey, this.state.workingValues, true, output);
+    if (rawOutput && getLayout(this.state.layoutKey).hasHardwareMidi) {
+      this.sendCurrentSysex(this.state.layoutKey, this.state.workingValues, true, rawOutput);
     }
   };
 
@@ -737,7 +717,6 @@ class App extends React.Component {
   };
 
   handleMidiInputMessage = (event) => {
-    if (!this.isBuiltinSynthActive()) return;
     const data = event.data;
     if (!data || data.length === 0) return;
 
@@ -779,26 +758,25 @@ class App extends React.Component {
     this.setState({ midiOutputs: outputs });
 
     if (initial) {
-      let storedMidiOutputId = null;
+      let storedMidiOutputId = '';
       try {
-        storedMidiOutputId = localStorage.getItem(MIDI_OUTPUT_ID_KEY);
+        storedMidiOutputId = localStorage.getItem(MIDI_OUTPUT_ID_KEY) || '';
       } catch {
         // Ignore storage failures
       }
 
-      if (storedMidiOutputId === BUILTIN_SYNTH_ID) {
-        this.updateMidiOutput(BUILTIN_SYNTH_ID);
-      } else if (storedMidiOutputId && midiAccess.outputs.get(storedMidiOutputId)) {
+      if (
+        storedMidiOutputId &&
+        storedMidiOutputId !== BUILTIN_SYNTH_ID &&
+        midiAccess.outputs.get(storedMidiOutputId)
+      ) {
         this.updateMidiOutput(storedMidiOutputId);
       } else {
-        this.updateMidiOutput(BUILTIN_SYNTH_ID);
+        this.updateMidiOutput('');
       }
-    } else if (
-      !this.isBuiltinSynthActive() &&
-      !midiAccess.outputs.get(this.state.midiOutputId)
-    ) {
-      // Fall back to Built-in Synth if the selected hardware MIDI device was unplugged
-      this.updateMidiOutput(BUILTIN_SYNTH_ID);
+    } else if (this.state.midiOutputId && !midiAccess.outputs.get(this.state.midiOutputId)) {
+      // Clear MIDI Out if the selected hardware MIDI device was unplugged
+      this.updateMidiOutput('');
     }
   };
 
@@ -884,32 +862,25 @@ class App extends React.Component {
     this.demoNoteCounts.clear();
 
     try {
-      const useBuiltin = this.isBuiltinSynthActive();
-      if (useBuiltin) {
-        await this.builtinSynth.ensureStarted();
-        if (playToken !== this.demoPlayToken) return false;
-        const isMulti = song.mode === 'multitimbral';
-        this.builtinSynth.setMultitimbral(isMulti);
-        this.demoPlayer.setTarget(this.builtinSynth, {
-          filterDrums: true,
-          allowProgramChange: isMulti,
-        });
-      } else {
-        const output = this.getMidiOutput();
-        if (!output) {
-          this.setState({
-            statusMessage: 'No active MIDI device selected.',
-            statusIsError: true,
-            demoPlaying: false,
-            demoActiveNotes: new Set(),
-          });
-          return false;
-        }
-        this.demoPlayer.setTarget(output, {
-          filterDrums: false,
-          allowProgramChange: true,
-        });
-      }
+      await this.builtinSynth.ensureStarted();
+      if (playToken !== this.demoPlayToken) return false;
+      const isMulti = song.mode === 'multitimbral';
+      this.builtinSynth.setMultitimbral(isMulti);
+
+      const hwOut = this.getMidiOutput();
+      const target = hwOut
+        ? {
+            send: (bytes) => {
+              this.builtinSynth.send(bytes);
+              hwOut.send(bytes);
+            },
+          }
+        : this.builtinSynth;
+
+      this.demoPlayer.setTarget(target, {
+        filterDrums: true,
+        allowProgramChange: isMulti,
+      });
 
       const data = await this.fetchDemoSongBuffer(song);
       if (playToken !== this.demoPlayToken) return false;
@@ -965,42 +936,30 @@ class App extends React.Component {
   };
 
   handleKeyboardNoteOn = (note, velocity = 105) => {
-    if (this.isBuiltinSynthActive()) {
-      this.builtinSynth.noteOn(note, velocity, LIVE_USER_CHANNEL);
-    } else {
-      const output = this.getMidiOutput();
-      if (output) output.send([0x90, note & 0x7f, velocity & 0x7f]);
-    }
+    this.builtinSynth.noteOn(note, velocity, LIVE_USER_CHANNEL);
+    const output = this.getMidiOutput();
+    if (output) output.send([0x90, note & 0x7f, velocity & 0x7f]);
   };
 
   handleKeyboardNoteOff = (note) => {
-    if (this.isBuiltinSynthActive()) {
-      this.builtinSynth.noteOff(note, LIVE_USER_CHANNEL);
-    } else {
-      const output = this.getMidiOutput();
-      if (output) output.send([0x80, note & 0x7f, 0]);
-    }
+    this.builtinSynth.noteOff(note, LIVE_USER_CHANNEL);
+    const output = this.getMidiOutput();
+    if (output) output.send([0x80, note & 0x7f, 0]);
   };
 
   handleKeyboardSustain = (on) => {
     const val = on ? 127 : 0;
-    if (this.isBuiltinSynthActive()) {
-      this.builtinSynth.controlChange(64, val, LIVE_USER_CHANNEL);
-    } else {
-      const output = this.getMidiOutput();
-      if (output) output.send([0xb0, 64, val]);
-    }
+    this.builtinSynth.controlChange(64, val, LIVE_USER_CHANNEL);
+    const output = this.getMidiOutput();
+    if (output) output.send([0xb0, 64, val]);
   };
 
   handleKeyboardAllNotesOff = () => {
-    if (this.isBuiltinSynthActive()) {
-      this.builtinSynth.panic();
-    } else {
-      const output = this.getMidiOutput();
-      if (output) {
-        output.send([0xb0, 64, 0]);
-        output.send([0xb0, 123, 0]);
-      }
+    this.builtinSynth.panic();
+    const output = this.getMidiOutput();
+    if (output) {
+      output.send([0xb0, 64, 0]);
+      output.send([0xb0, 123, 0]);
     }
     this.externalNoteCounts.clear();
     this.setState({ externalActiveNotes: new Set() });
@@ -1041,11 +1000,8 @@ class App extends React.Component {
       nextValues[idx] = value;
       this.setState({ workingValues: nextValues });
 
-      if (this.isBuiltinSynthActive()) {
-        this.builtinSynth.applyParam(layoutKey, idx, value, nextValues);
-      } else {
-        this.sendCurrentSysex(layoutKey, nextValues, false);
-      }
+      this.builtinSynth.applyParam(layoutKey, idx, value, nextValues);
+      this.sendCurrentSysex(layoutKey, nextValues, false);
     }
   };
 
@@ -1079,16 +1035,15 @@ class App extends React.Component {
     const isActiveFactory = isFactoryPresetId(layoutKey, activePresetId);
     const LayoutComponent = LAYOUT_COMPONENTS[layoutKey];
     const chipInfo = getChipInfoForLayout(layoutKey);
-    const isBuiltin = this.isBuiltinSynthActive();
-    const selectedHardware = !isBuiltin
-      ? midiOutputs.find((o) => o.id === midiOutputId)
-      : null;
+    const hasHardwareMidi = Boolean(layout.hasHardwareMidi);
+    const activeHardware =
+      hasHardwareMidi && midiOutputId
+        ? midiOutputs.find((o) => o.id === midiOutputId) || null
+        : null;
     const voiceLabel = `${chipInfo.voices}-voice`;
-    const keyboardDeviceLabel = isBuiltin
-      ? `${chipInfo.chipName} · ${voiceLabel}`
-      : selectedHardware
-      ? `MIDI: ${selectedHardware.name}`
-      : 'MIDI Device';
+    const keyboardDeviceLabel = activeHardware
+      ? `${chipInfo.chipName} · ${voiceLabel} · MIDI: ${activeHardware.name}`
+      : `${chipInfo.chipName} · ${voiceLabel}`;
 
     return (
       <div className="App">
@@ -1098,28 +1053,39 @@ class App extends React.Component {
               <img src="/images/portasound-cyan.png" alt="Portasound" />
               <img src="/images/js.png" alt="JS" />
             </div>
-            <h1>Sysex Editor for Portasound Series Keyboards</h1>
+            <h1>FM Synthesizer &amp; SysEx Editor for Yamaha PortaSound Keyboards</h1>
           </header>
           <div className="app-settings">
             <p>
-              <label htmlFor="midiOutput">MIDI Device:{' '}</label>
-              <select id="midiOutput" value={midiOutputId} onChange={this.handleMidiOutputChange}>
-                <option value={BUILTIN_SYNTH_ID}>{chipInfo.label}</option>
-                {midiOutputs.map((output) => (
-                  <option key={output.id} value={output.id}>
-                    {output.name}
-                  </option>
-                ))}
-              </select>
-            </p>
-            <p>
-              <label htmlFor="layout">Parameter Set:{' '}</label>
+              <label htmlFor="layout">PortaSound Model:{' '}</label>
               <select id="layout" value={layoutKey} onChange={this.handleLayoutChange}>
                 {LAYOUT_LIST.map((item) => (
                   <option key={item.key} value={item.key}>
                     {item.name}
                   </option>
                 ))}
+              </select>
+            </p>
+            <p>
+              <label htmlFor="midiOutput">MIDI Out:{' '}</label>
+              <select
+                id="midiOutput"
+                value={hasHardwareMidi ? midiOutputId : ''}
+                disabled={!hasHardwareMidi}
+                onChange={this.handleMidiOutputChange}
+              >
+                {hasHardwareMidi ? (
+                  <>
+                    <option value="">None</option>
+                    {midiOutputs.map((output) => (
+                      <option key={output.id} value={output.id}>
+                        {output.name}
+                      </option>
+                    ))}
+                  </>
+                ) : (
+                  <option value="">None (no hardware MIDI)</option>
+                )}
               </select>
             </p>
             <p className="preset-row">
@@ -1250,7 +1216,7 @@ class App extends React.Component {
         )}
         <PianoKeyboard
           deviceLabel={keyboardDeviceLabel}
-          isBuiltinSynth={isBuiltin}
+          isBuiltinSynth={true}
           externalActiveNotes={externalActiveNotes}
           demoActiveNotes={demoActiveNotes}
           onNoteOn={this.handleKeyboardNoteOn}

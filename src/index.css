@@ -48,6 +48,10 @@ select, input[type=text] {
   box-sizing: border-box;
   height: 28px;
 }
+select:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
 input[type=text] {
   color: var(--text);
 }
@@ -337,7 +341,7 @@ header, .app-settings {
   color: #aaaaaa;
   font-size: 14px;
 }
-#layout, #preset, #demoSong {
+#midiOutput, #layout, #preset, #demoSong {
   width: 220px;
 }
 .preset-actions {
