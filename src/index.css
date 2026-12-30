@@ -547,8 +547,12 @@ dialog.confirm-dialog h1 {
     display: contents;
   }
 
+  .label-desktop-only {
+    display: none;
+  }
+
   .app-settings label {
-    width: 122px;
+    width: 68px;
     font-size: 13px;
     flex-shrink: 0;
     white-space: nowrap;
@@ -594,7 +598,7 @@ dialog.confirm-dialog h1 {
   .app-settings.no-hardware-midi .preset-status {
     grid-column: 1 / -1;
     grid-row: 4;
-    margin: 2px 0 0 130px;
+    margin: 2px 0 0 76px;
   }
 
   /* 4-row left stack (MIDI-capable models): stepper spans rows 1-2, actions align with rows 3-4 */
@@ -624,7 +628,7 @@ dialog.confirm-dialog h1 {
   .app-settings.has-hardware-midi .preset-status {
     grid-column: 1 / -1;
     grid-row: 5;
-    margin: 2px 0 0 130px;
+    margin: 2px 0 0 76px;
   }
 
   #midiOutput, #layout, #preset, #demoSong {
