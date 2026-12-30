@@ -1114,7 +1114,7 @@ class App extends React.Component {
             </div>
             <h1>FM Synthesizer &amp; SysEx Editor for Yamaha PortaSound Keyboards</h1>
           </header>
-          <div className="app-settings">
+          <div className={`app-settings${hasHardwareMidi ? ' has-hardware-midi' : ' no-hardware-midi'}`}>
             <div className="app-settings-top">
               <div className="app-settings-model-rows">
                 <p className="model-row">
@@ -1204,7 +1204,7 @@ class App extends React.Component {
                   )}
                 </select>
               </span>{' '}
-              <span className="preset-actions">
+              <span className={`preset-actions${!isActiveFactory ? ' has-delete' : ''}`}>
                 <button
                   type="button"
                   className="box-button cyan"

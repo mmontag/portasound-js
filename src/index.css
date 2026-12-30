@@ -525,6 +525,152 @@ dialog.confirm-dialog h1 {
   vertical-align: middle;
 }
 
+@media (min-width: 541px) and (max-width: 840px) {
+  .app-settings {
+    width: 100%;
+    max-width: 720px;
+    margin-right: 0;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 216px;
+    column-gap: 20px;
+    row-gap: 6px;
+    align-items: center;
+  }
+
+  .app-settings p {
+    margin: 0;
+  }
+
+  .app-settings-top,
+  .app-settings-model-rows,
+  .preset-row {
+    display: contents;
+  }
+
+  .app-settings label {
+    width: 122px;
+    font-size: 13px;
+    flex-shrink: 0;
+    white-space: nowrap;
+  }
+
+  .model-row,
+  .midi-out-row,
+  .preset-select-wrap,
+  .demo-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    width: 100%;
+    grid-column: 1;
+  }
+
+  .app-settings.no-hardware-midi .midi-out-row {
+    display: none;
+  }
+
+  /* 3-row left stack (virtual-only models): bottom edges align flush with 2x2 preset deck */
+  .app-settings.no-hardware-midi .model-row {
+    grid-row: 1;
+    align-self: end;
+  }
+  .app-settings.no-hardware-midi .preset-select-wrap {
+    grid-row: 2;
+  }
+  .app-settings.no-hardware-midi .demo-row {
+    grid-row: 3;
+  }
+  .app-settings.no-hardware-midi .preset-stepper {
+    grid-column: 2;
+    grid-row: 1;
+    align-self: end;
+    padding: 0;
+  }
+  .app-settings.no-hardware-midi .preset-actions {
+    grid-column: 2;
+    grid-row: 2 / span 2;
+    align-self: end;
+  }
+  .app-settings.no-hardware-midi .preset-status {
+    grid-column: 1 / -1;
+    grid-row: 4;
+    margin: 2px 0 0 130px;
+  }
+
+  /* 4-row left stack (MIDI-capable models): stepper spans rows 1-2, actions align with rows 3-4 */
+  .app-settings.has-hardware-midi .model-row {
+    grid-row: 1;
+  }
+  .app-settings.has-hardware-midi .midi-out-row {
+    grid-row: 2;
+  }
+  .app-settings.has-hardware-midi .preset-select-wrap {
+    grid-row: 3;
+  }
+  .app-settings.has-hardware-midi .demo-row {
+    grid-row: 4;
+  }
+  .app-settings.has-hardware-midi .preset-stepper {
+    grid-column: 2;
+    grid-row: 1 / span 2;
+    align-self: end;
+    padding: 0;
+  }
+  .app-settings.has-hardware-midi .preset-actions {
+    grid-column: 2;
+    grid-row: 3 / span 2;
+    align-self: end;
+  }
+  .app-settings.has-hardware-midi .preset-status {
+    grid-column: 1 / -1;
+    grid-row: 5;
+    margin: 2px 0 0 130px;
+  }
+
+  #midiOutput, #layout, #preset, #demoSong {
+    width: auto;
+    min-width: 0;
+    flex: 1;
+  }
+
+  .preset-actions {
+    display: grid;
+    grid-template-columns: repeat(6, 1fr);
+    gap: 6px;
+    width: 100%;
+  }
+
+  .preset-actions-divider {
+    display: none;
+  }
+
+  .preset-actions button.box-button {
+    grid-column: span 3;
+    width: 100%;
+    margin: 0;
+    padding: 3px 5px;
+    font-size: 9.5px;
+    line-height: 11px;
+  }
+
+  /* 5-button user preset state: 3-up top row (Save As / Delete / Revert), 2-up bottom row (Export / Import) */
+  .preset-actions.has-delete button.box-button:nth-child(1),
+  .preset-actions.has-delete button.box-button:nth-child(2),
+  .preset-actions.has-delete button.box-button:nth-child(3) {
+    grid-column: span 2;
+  }
+
+  .demo-row button.box-button {
+    width: 56px;
+    flex-shrink: 0;
+    margin: 0;
+  }
+
+  .demo-drop-hint {
+    display: none;
+  }
+}
+
 @media (max-width: 540px) {
   :root {
     --tick-height: 16px;
