@@ -43,24 +43,10 @@ export function ChorusSubgroup({ chorus, onChorusChange, presetUnison }) {
   return (
     <div className="param-subgroup">
       <h3 className="label">Chorus</h3>
-      <div className="button-column">
-        <PortasoundButton
-          idx="chorus-symphonic"
-          shortName="Symphonic"
-          value={state.symphonic}
-          handleParamChange={(_idx, val) => onChorusChange('symphonic', val)}
-        />
-        <PortasoundButton
-          idx="chorus-unison"
-          shortName={unisonLabel}
-          value={unisonValue}
-          handleParamChange={handleUnisonToggle}
-        />
-      </div>
       <PortasoundSlider
         idx="chorus-symp-rate"
         name="Stereo Symphonic LFO Rate"
-        shortName="Symp. Rate"
+        shortName="Symph Rate"
         range={41}
         value={state.symphonicRate}
         savedValue={DEFAULT_CHORUS_STATE.symphonicRate}
@@ -70,7 +56,7 @@ export function ChorusSubgroup({ chorus, onChorusChange, presetUnison }) {
       <PortasoundSlider
         idx="chorus-symp-depth"
         name="Stereo Symphonic Depth"
-        shortName="Symp. Depth"
+        shortName="Symph Depth"
         range={51}
         value={state.symphonicDepth}
         savedValue={DEFAULT_CHORUS_STATE.symphonicDepth}
@@ -87,6 +73,20 @@ export function ChorusSubgroup({ chorus, onChorusChange, presetUnison }) {
         formatValue={formatUnisonDetune}
         handleParamChange={(_idx, val) => onChorusChange('unisonDetune', val)}
       />
+      <div className="button-column">
+        <PortasoundButton
+          idx="chorus-symphonic"
+          shortName="Symphonic"
+          value={state.symphonic}
+          handleParamChange={(_idx, val) => onChorusChange('symphonic', val)}
+        />
+        <PortasoundButton
+          idx="chorus-unison"
+          shortName={unisonLabel}
+          value={unisonValue}
+          handleParamChange={handleUnisonToggle}
+        />
+      </div>
     </div>
   );
 }
