@@ -15,7 +15,7 @@ export function PSSOpll(p) {
         <h2 className="param-group-label label">Global</h2>
         <div className="param-subgroup">
           <h3 className="label">&nbsp;</h3>
-          {[5, 30].map((idx) => (
+          {[5].map((idx) => (
             <PortasoundSlider
               key={idx}
               {...p.params[idx]}
@@ -88,7 +88,7 @@ export function PSSOpll(p) {
               </select>
             </div>
           </div>
-          {[25, 28].map((idx) => (
+          {[25, 28, 30].map((idx) => (
             <PortasoundSlider
               key={idx}
               {...p.params[idx]}
