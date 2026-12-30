@@ -1034,7 +1034,7 @@ function sendSysexTestBenchImmediate(midiOutput, values) {
 }
 
 const OPLL_ROM_INSTRUMENT_NAMES = [
-  'Custom Patch',
+  'Editor Patch',
   'ROM 01 Violin',
   'ROM 02 Guitar',
   'ROM 03 Piano',
