@@ -334,17 +334,23 @@ button.cyan:active:not(:disabled) {
   background-color: #00927e;
 }
 
+.app-settings {
+  width: fit-content;
+  max-width: 100%;
+}
 .app-settings-top {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: 6px 24px;
+  gap: 6px 8px;
 }
 .preset-stepper {
+  flex: 1 0 auto;
   display: grid;
   grid-template-columns: auto auto auto;
   align-items: center;
   justify-items: center;
+  justify-content: center;
   column-gap: 10px;
   row-gap: 2px;
   padding: 2px 4px;
@@ -356,10 +362,8 @@ button.cyan:active:not(:disabled) {
   color: #eee;
 }
 .preset-stepper-title {
-  font-size: 12px;
-  font-weight: 600;
+  margin: 0 -20px;
   letter-spacing: 0.04em;
-  color: #eee;
 }
 .preset-stepper .button-container {
   padding: 2px 0;
