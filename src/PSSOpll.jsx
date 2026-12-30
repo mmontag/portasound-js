@@ -36,7 +36,7 @@ export function PSSOpll(p) {
           </div>
         </div>
         <div className="param-subgroup">
-          <h3 className="label">HD6301 Layer &amp; CPU FX</h3>
+          <h3 className="label">Layer &amp; CPU</h3>
           <div className="opll-select-column">
             <div className="opll-select-row">
               <label htmlFor="opll-l1-inst" className="label">Layer 1 Voice</label>
