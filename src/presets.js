@@ -41,7 +41,7 @@ export const LAYOUT_LIST = [
   {
     key: 'pss270',
     legacyIndex: null,
-    name: 'Yamaha PSS-170/270 (Virtual)',
+    name: 'Yamaha PSS-170/270',
     hasHardwareMidi: false,
     params: paramsOpll,
     buildSysex: buildSysexOpll,
@@ -51,7 +51,7 @@ export const LAYOUT_LIST = [
   {
     key: 'pss140',
     legacyIndex: null,
-    name: 'Yamaha PSS-140 (Virtual)',
+    name: 'Yamaha PSS-140',
     hasHardwareMidi: false,
     params: paramsOpll,
     buildSysex: buildSysexOpll,
