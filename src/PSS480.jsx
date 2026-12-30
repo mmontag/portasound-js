@@ -1,6 +1,7 @@
 import PortasoundSlider from './PortasoundSlider';
 import PortasoundButton from './PortasoundButton';
 import { ChorusSubgroup } from './ChorusSubgroup';
+import { PortaTimeSlider, PortamentoButton } from './PortamentoControls';
 import React from 'react';
 
 export function PSS480(p) {
@@ -10,12 +11,13 @@ export function PSS480(p) {
       <div className="param-subgroup">
         <h3 className="label">&nbsp;</h3>
         {[0, 29].map(idx =>
-          <PortasoundSlider {...p.params[idx]} value={p.values[idx]} savedValue={p.savedValues[idx]} handleParamChange={p.handleParamChange}/>
+          <PortasoundSlider key={idx} {...p.params[idx]} value={p.values[idx]} savedValue={p.savedValues[idx]} handleParamChange={p.handleParamChange}/>
         )}
+        <PortaTimeSlider portamento={p.portamento} onPortamentoChange={p.onPortamentoChange} />
         <div className="button-column">
-          {[35, 36].map(idx => <>
-            <PortasoundButton {...p.params[idx]} value={p.values[idx]} handleParamChange={p.handleParamChange}/>
-          </>)}
+          <PortasoundButton {...p.params[35]} value={p.values[35]} handleParamChange={p.handleParamChange}/>
+          <PortamentoButton portamento={p.portamento} onPortamentoChange={p.onPortamentoChange} />
+          <PortasoundButton {...p.params[36]} value={p.values[36]} handleParamChange={p.handleParamChange}/>
         </div>
       </div>
       <div className="param-subgroup">

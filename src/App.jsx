@@ -23,6 +23,7 @@ import { PSSOpll } from './PSSOpll';
 import { DSR2000 } from './DSR2000';
 import { TestBench } from './TestBench';
 import { DEFAULT_CHORUS_STATE } from './ChorusSubgroup';
+import { DEFAULT_PORTAMENTO_STATE } from './PortamentoControls';
 import { ConfirmDialog } from './ConfirmDialog';
 import { PianoKeyboard } from './PianoKeyboard';
 import {
@@ -130,6 +131,7 @@ class App extends React.Component {
       demoActiveNotes: new Set(),
       externalActiveNotes: new Set(),
       chorus: { ...DEFAULT_CHORUS_STATE },
+      portamento: { ...DEFAULT_PORTAMENTO_STATE },
     };
   }
 
@@ -1030,6 +1032,21 @@ class App extends React.Component {
     else if (key === 'unisonDetune') this.builtinSynth.setUnisonDetune(value);
   };
 
+  handlePortamentoChange = (key, rawValue) => {
+    const limits = { enabled: 1, time: 50 };
+    const max = limits[key];
+    if (max === undefined) return;
+    const value = Math.min(Math.max(Math.round(Number(rawValue) || 0), 0), max);
+
+    this.setState((prev) => {
+      if (prev.portamento[key] === value) return null;
+      return { portamento: { ...prev.portamento, [key]: value } };
+    });
+
+    if (key === 'enabled') this.builtinSynth.setPortamento(value);
+    else if (key === 'time') this.builtinSynth.setPortamentoTime(value);
+  };
+
   handleParamChange = (idx, rawValue) => {
     const { layoutKey, workingValues } = this.state;
     const layout = getLayout(layoutKey);
@@ -1063,6 +1080,7 @@ class App extends React.Component {
       demoActiveNotes,
       externalActiveNotes,
       chorus,
+      portamento,
     } = this.state;
 
     const layout = getLayout(layoutKey);
@@ -1282,6 +1300,8 @@ class App extends React.Component {
             demoPlaying={demoPlaying}
             chorus={chorus}
             onChorusChange={this.handleChorusChange}
+            portamento={portamento}
+            onPortamentoChange={this.handlePortamentoChange}
           />
         )}
         <PianoKeyboard

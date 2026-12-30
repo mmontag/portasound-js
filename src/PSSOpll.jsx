@@ -2,6 +2,7 @@ import React from 'react';
 import PortasoundSlider from './PortasoundSlider';
 import PortasoundButton from './PortasoundButton';
 import { ChorusSubgroup } from './ChorusSubgroup';
+import { PortaTimeSlider, PortamentoButton } from './PortamentoControls';
 import { OPLL_ROM_INSTRUMENT_NAMES, OPLL_FX_NAMES } from './portasound';
 
 const LAYER2_INSTRUMENT_NAMES = ['Off', ...OPLL_ROM_INSTRUMENT_NAMES];
@@ -24,7 +25,9 @@ export function PSSOpll(p) {
               handleParamChange={p.handleParamChange}
             />
           ))}
+          <PortaTimeSlider portamento={p.portamento} onPortamentoChange={p.onPortamentoChange} />
           <div className="button-column">
+            <PortamentoButton portamento={p.portamento} onPortamentoChange={p.onPortamentoChange} />
             {[31].map((idx) => (
               <PortasoundButton
                 key={idx}

@@ -2,6 +2,7 @@ import PortasoundSlider from './PortasoundSlider';
 import React from 'react';
 import PortasoundButton from './PortasoundButton';
 import { ChorusSubgroup } from './ChorusSubgroup';
+import { PortaTimeSlider, PortamentoButton } from './PortamentoControls';
 
 const NUM_OPERATOR_PARAMS = 17;
 const FIRST_OPERATOR_PARAM_IDX = 14;
@@ -39,10 +40,12 @@ export function DSR2000(p) {
         {[1, 2].map(idx =>
           <PortasoundSlider key={idx} {...p.params[idx]} value={p.values[idx]} savedValue={p.savedValues[idx]} handleParamChange={p.handleParamChange}/>
         )}
+        <PortaTimeSlider portamento={p.portamento} onPortamentoChange={p.onPortamentoChange} />
         <div className="button-column">
           {[3].map(idx =>
             <PortasoundButton key={idx} {...p.params[idx]} value={p.values[idx]} handleParamChange={p.handleParamChange}/>
           )}
+          <PortamentoButton portamento={p.portamento} onPortamentoChange={p.onPortamentoChange} />
         </div>
       </div>
       <div className="param-subgroup">
