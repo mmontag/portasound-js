@@ -1117,8 +1117,10 @@ class App extends React.Component {
           <div className="app-settings">
             <div className="app-settings-top">
               <div className="app-settings-model-rows">
-                <p>
-                  <label htmlFor="layout">PortaSound Model:{' '}</label>
+                <p className="model-row">
+                  <label htmlFor="layout">
+                    <span className="label-desktop-only">PortaSound </span>Model:{' '}
+                  </label>
                   <select id="layout" value={layoutKey} onChange={this.handleLayoutChange}>
                     {LAYOUT_LIST.map((item) => (
                       <option key={item.key} value={item.key}>
@@ -1127,7 +1129,7 @@ class App extends React.Component {
                     ))}
                   </select>
                 </p>
-                <p>
+                <p className="midi-out-row">
                   <label htmlFor="midiOutput">MIDI Out:{' '}</label>
                   <select
                     id="midiOutput"
@@ -1177,27 +1179,31 @@ class App extends React.Component {
               </div>
             </div>
             <p className="preset-row">
-              <label htmlFor="preset">Preset Memory:{' '}</label>
-              <select id="preset" value={activePresetId} onChange={this.handlePresetChange}>
-                <optgroup label="Factory">
-                  {factoryPresets.map((preset) => (
-                    <option key={preset.id} value={preset.id}>
-                      {preset.name}
-                      {preset.id === activePresetId && dirty ? ' *' : ''}
-                    </option>
-                  ))}
-                </optgroup>
-                {userPresets.length > 0 && (
-                  <optgroup label="User Presets">
-                    {userPresets.map((preset) => (
+              <span className="preset-select-wrap">
+                <label htmlFor="preset">
+                  Preset<span className="label-desktop-only"> Memory</span>:{' '}
+                </label>
+                <select id="preset" value={activePresetId} onChange={this.handlePresetChange}>
+                  <optgroup label="Factory">
+                    {factoryPresets.map((preset) => (
                       <option key={preset.id} value={preset.id}>
                         {preset.name}
                         {preset.id === activePresetId && dirty ? ' *' : ''}
                       </option>
                     ))}
                   </optgroup>
-                )}
-              </select>{' '}
+                  {userPresets.length > 0 && (
+                    <optgroup label="User Presets">
+                      {userPresets.map((preset) => (
+                        <option key={preset.id} value={preset.id}>
+                          {preset.name}
+                          {preset.id === activePresetId && dirty ? ' *' : ''}
+                        </option>
+                      ))}
+                    </optgroup>
+                  )}
+                </select>
+              </span>{' '}
               <span className="preset-actions">
                 <button
                   type="button"
@@ -1247,7 +1253,9 @@ class App extends React.Component {
               />
             </p>
             <p className="demo-row">
-              <label htmlFor="demoSong">Demo Song:{' '}</label>
+              <label htmlFor="demoSong">
+                Demo<span className="label-desktop-only"> Song</span>:{' '}
+              </label>
               <select id="demoSong" value={demoSongId} onChange={this.handleDemoSongChange}>
                 <optgroup label="Multitimbral">
                   {DEMO_SONGS.filter((song) => song.mode === 'multitimbral').map((song) => (
