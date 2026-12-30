@@ -27,6 +27,11 @@ const sources = [
     extraFlags: ['-Wno-unused-parameter'],
   },
   {
+    src: path.join(repoRoot, 'third_party', 'ymfm', 'src', 'ymfm_opl.cpp'),
+    obj: path.join(objDir, 'ymfm_opl.o'),
+    extraFlags: ['-Wno-unused-parameter'],
+  },
+  {
     src: path.join(repoRoot, 'native', 'ym3420_opu.cpp'),
     obj: path.join(objDir, 'ym3420_opu.o'),
     extraFlags: ['-Wall', '-Wextra', '-Werror'],

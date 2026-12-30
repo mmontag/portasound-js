@@ -8,6 +8,7 @@
 
 #include "ym3420_opu.h"
 #include "ymfm.h"
+#include "ymfm_opl.h"
 #include "ymfm_opz.h"
 
 namespace portasound
@@ -15,21 +16,27 @@ namespace portasound
 
 enum ChipId : uint32_t
 {
-	CHIP_OPU = 0, // Yamaha YM3420 (PSS-480/580/680/780) - 12 voices, 2-op
-	CHIP_OPZ = 1, // Yamaha YM2414 (DSR-1000/2000)       - 8 voices, 4-op
+	CHIP_OPU  = 0, // Yamaha YM3420 (PSS-480/580/680/780) - 12 voices, 2-op
+	CHIP_OPZ  = 1, // Yamaha YM2414 (DSR-1000/2000)       - 8 voices, 4-op
+	CHIP_OPLL = 2, // Yamaha YM2413/YM2420 (PSS-140/170/270) - 9 voices, 2-op
 };
 
 static constexpr uint32_t PSS480_PARAM_COUNT = 37;
 static constexpr uint32_t DSR2000_PARAM_COUNT = 82;
+static constexpr uint32_t OPLL_PARAM_COUNT = 33;
 static constexpr uint32_t MAX_BANK_VOICES = 100;
 static constexpr uint32_t MAX_VOICES = 12;
 static constexpr uint32_t OPU_VOICES = 12;
 static constexpr uint32_t OPZ_VOICES = 8;
+static constexpr uint32_t OPLL_VOICES = 9;
 static constexpr uint32_t NUM_MIDI_CHANNELS = 16;
 static constexpr uint32_t MONO_STACK_SIZE = 16;
 
-// Nominal FM sample rate for Yamaha OPM/OPZ at 3,579,545 Hz master clock (clock / 64).
+// Nominal FM sample rates at 3,579,545 Hz master clock:
+//   OPU/OPZ: clock / 64 = 55,930.390625 Hz
+//   OPLL:    clock / 72 = 49,715.902778 Hz
 static constexpr double CHIP_SAMPLE_RATE = 3579545.0 / 64.0;
+static constexpr double CHIP_OPLL_SAMPLE_RATE = 3579545.0 / 72.0;
 
 // Minimal ymfm_interface implementation for standalone real-time synthesis.
 class SynthYmfmInterface : public ymfm::ymfm_interface
@@ -51,7 +58,20 @@ public:
 	bool is_channel_active(uint32_t ch) const;
 };
 
-// Firmware-equivalent 16-channel multitimbral MIDI synthesizer engine for YM3420 (OPU) and YM2414 (OPZ).
+// Subclass of ymfm::ym2413 exposing per-channel stereo mixing (preserving 9-bit DAC)
+// and live EG active mask without modifying upstream ymfm.
+class Ym2413Synth : public ymfm::ym2413
+{
+public:
+	explicit Ym2413Synth(ymfm::ymfm_interface &intf);
+
+	void reset_all();
+	void write_reg(uint8_t addr, uint8_t data);
+	void generate_stereo(const float *pan_left, const float *pan_right, float &out_l, float &out_r);
+	bool is_channel_active(uint32_t ch) const;
+};
+
+// Firmware-equivalent 16-channel multitimbral MIDI synthesizer engine for YM3420 (OPU), YM2414 (OPZ), and YM2413 (OPLL).
 class FmSynthEngine
 {
 public:
@@ -104,7 +124,8 @@ private:
 		uint8_t midiNote = 60;
 		uint8_t velocity = 100;
 		float detuneCents = 0.0f;
-		float panOffset = 0.0f; // -1..+1 stereo offset (used by DSR-2000 Chorus)
+		float panOffset = 0.0f; // -1..+1 stereo offset (used by DSR-2000 Chorus & PSS-270 Stereo Symphonic)
+		uint8_t opllLayer = 0;  // 0 = Layer 1, 1 = Layer 2 (OPLL dual-layer voices)
 	};
 
 	struct VoiceSlot
@@ -113,7 +134,7 @@ private:
 		uint8_t midiChannel = 0;
 		uint8_t midiNote = 60;
 		uint8_t velocity = 100;
-		int16_t voiceProgram = -1;  // -1 = live editor patch, 0..99 = ROM bank voice
+		int16_t voiceProgram = -1;  // -1 = live editor patch, 0..99 = ROM bank voice (OPLL: 1..15 = built-in ROM)
 		int16_t loadedProgram = -2; // -2 = uninitialized chip registers
 		uint32_t ageTicks = 0;
 		uint32_t releaseTicks = 0;
@@ -121,6 +142,19 @@ private:
 		bool sostenutoHeld = false;
 		float detuneCents = 0.0f;
 		float panOffset = 0.0f;
+
+		// OPLL (YM2413) & XC194A0 HD6301 CPU-FX VM state
+		uint8_t opllLayer = 0;
+		uint8_t opllInst = 0;        // 0 = custom 0x00..0x07, 1..15 = built-in YM2413 ROM
+		uint8_t opllBaseAtten = 0;   // 0..15 layer attenuation
+		uint8_t opllFxAtten = 0;     // 0..15 live FX-modified attenuation
+		uint16_t opllBasePitch12 = 0; // (block << 9) | fnum in Yamaha 0x0AC..0x158 range
+		uint16_t opllCurrPitch12 = 0; // FX-adjusted 12-bit pitch
+		int8_t opllFxId = -1;        // -1 = Off, 0..23 = XC194A0 FX script ID
+		uint8_t opllFxStep = 0;
+		uint8_t opllFxFlags = 0;     // bit 7 = pitch active, bit 6 = key/vol active
+		uint8_t opllFxTimer = 0;     // ticks remaining in current step (0..63)
+
 		PendingNote pending;
 	};
 
@@ -146,7 +180,17 @@ private:
 		uint8_t monoStackLen = 0;
 	};
 
-	uint32_t maxVoices() const { return (m_activeChip == CHIP_OPU) ? OPU_VOICES : OPZ_VOICES; }
+	uint32_t maxVoices() const
+	{
+		if (m_activeChip == CHIP_OPU) return OPU_VOICES;
+		if (m_activeChip == CHIP_OPZ) return OPZ_VOICES;
+		return OPLL_VOICES;
+	}
+	double activeChipSampleRate() const
+	{
+		return (m_activeChip == CHIP_OPLL) ? CHIP_OPLL_SAMPLE_RATE : CHIP_SAMPLE_RATE;
+	}
+	void updateSampleRateTiming();
 	bool isChannelLivePatch(uint8_t midi_ch) const { return m_midiChannels[midi_ch & 0x0F].program < 0; }
 	bool isMonoModeForChannel(uint8_t midi_ch) const
 	{
@@ -155,6 +199,11 @@ private:
 	bool isChorusEnabledForChannel(uint8_t midi_ch) const
 	{
 		return m_activeChip == CHIP_OPZ && isChannelLivePatch(midi_ch) && m_dsrParams[4] != 0;
+	}
+	bool isOpllDualLayerForChannel(uint8_t midi_ch) const
+	{
+		return m_activeChip == CHIP_OPLL && isChannelLivePatch(midi_ch) &&
+		       (m_opllParams[27] != 0 || m_opllParams[32] != 0);
 	}
 
 	const uint8_t *getPssPatch(int16_t program) const;
@@ -169,9 +218,9 @@ private:
 	// Voice management
 	int allocateVoiceSlot(uint8_t midi_ch, uint8_t note, int exclude_slot);
 	void triggerVoiceSlot(uint32_t slot_idx, uint8_t midi_ch, uint8_t note, uint8_t velocity,
-	                      float detune_cents, float pan_offset);
+	                      float detune_cents, float pan_offset, uint8_t opll_layer = 0);
 	void startVoiceImmediate(uint32_t slot_idx, uint8_t midi_ch, uint8_t note, uint8_t velocity,
-	                         float detune_cents, float pan_offset);
+	                         float detune_cents, float pan_offset, uint8_t opll_layer = 0);
 	void releaseVoiceSlot(uint32_t slot_idx);
 	void dampVoiceSlot(uint32_t slot_idx);
 	void updateVoicePitch(uint32_t slot_idx);
@@ -179,18 +228,22 @@ private:
 	void updateVoicePan(uint32_t slot_idx);
 	void updateChannelVoices(uint8_t midi_ch, bool pitch, bool levels, bool pan);
 
-	// Firmware 1 kHz tick (LFO delay/ramp, damping completion, EG silence reaping)
+	// Firmware 1 kHz tick & HD6301 9.216 ms OPLL FX tick
 	void tickFirmware();
+	void tickOpllFx();
 	void retriggerLfoEnvelope();
 	void writeEffectiveLfoDepth();
 
 	// Chip register helpers
 	void encodeMidiPitch(uint8_t midi_note, int8_t transpose_semitones, float bend_semitones, float detune_cents,
 	                     uint8_t &out_kc, uint8_t &out_kf) const;
+	uint16_t encodeOpllPitch12(uint8_t midi_note, int8_t transpose_semitones, float bend_semitones, float detune_cents) const;
+	static uint16_t applyOpllFxPitchOffset(uint16_t base_pitch12, uint8_t b0, uint8_t b1);
 	uint8_t opzCarrierMaskForPatch(const uint8_t *patch) const;
 	uint8_t computeChannelVolumeAtten(uint8_t midi_ch) const;
 	uint8_t computeOpuTotalLevel(const uint8_t *patch, uint32_t op_idx, uint8_t midi_ch, uint8_t note, uint8_t velocity) const;
 	uint8_t computeOpzTotalLevel(const uint8_t *patch, uint32_t op_idx, uint8_t midi_ch, uint8_t note, uint8_t velocity) const;
+	uint8_t computeOpllVolumeAtten(uint32_t slot_idx) const;
 
 	// OPU (YM3420) register writers
 	void opuWriteGlobalRegs();
@@ -206,12 +259,22 @@ private:
 	void opzWriteOpWaveAndRelease(uint32_t ch, uint32_t op_idx, const uint8_t *patch, bool force_damp);
 	void opzSetKeyState(uint32_t ch, const uint8_t *patch, bool key_on);
 
+	// OPLL (YM2413) register writers & XC194A0 FX VM helpers
+	void opllWriteCustomPatch();
+	void opllWriteChannelPitchAndKey(uint32_t ch, uint16_t pitch12, bool key_on, bool sustain);
+	void opllWriteChannelInstVol(uint32_t ch);
+	void opllFxInitSlot(uint32_t slot_idx);
+	void opllFxApplyPitch(uint32_t slot_idx);
+	void opllFxAdvanceStep(uint32_t slot_idx);
+	void opllFxOnTimerZero(uint32_t slot_idx);
+
 	// Resampler step
 	void stepChipSample(float &out_l, float &out_r);
 
 	SynthYmfmInterface m_intf;
 	ym3420 m_opu;
 	Ym2414Synth m_opz;
+	Ym2413Synth m_opll;
 
 	uint32_t m_activeChip;
 	uint32_t m_hostSampleRate;
@@ -219,6 +282,7 @@ private:
 	// Live editor patches
 	std::array<uint8_t, PSS480_PARAM_COUNT> m_pssParams;
 	std::array<uint8_t, DSR2000_PARAM_COUNT> m_dsrParams;
+	std::array<uint8_t, OPLL_PARAM_COUNT> m_opllParams;
 
 	// Multitimbral Factory ROM banks (persist across reset/setChip like hardware ROM)
 	std::array<std::array<uint8_t, PSS480_PARAM_COUNT>, MAX_BANK_VOICES> m_opuBank;
@@ -232,14 +296,16 @@ private:
 	std::array<float, MAX_VOICES> m_panRight;
 	std::array<bool, MAX_VOICES> m_chipKeyOn;
 
-	// Sample-accurate 1 kHz firmware tick state
+	// Sample-accurate 1 kHz firmware tick & HD6301 9.216 ms OPLL FX tick state
+	double m_chipSamplesPerMs;
 	double m_tickSampleAccum;
+	double m_opllFxSampleAccum;
 	uint32_t m_lfoDelayTicksLeft;
 	float m_lfoRampLevel; // 0.0 .. 1.0
 	uint8_t m_lastWrittenPmd;
 	uint8_t m_lastWrittenAmd;
 
-	// Linear resampler state (55,930.39 Hz -> hostSampleRate)
+	// Linear resampler state (activeChipSampleRate -> hostSampleRate)
 	double m_resamplePhase;
 	double m_resampleStep;
 	float m_prevL;
