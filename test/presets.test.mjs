@@ -251,4 +251,28 @@ describe('Preset CRUD and derived dirty state', () => {
     assert.equal(isFactoryPresetId('pss480', 'factory:pss480:91'), true);
     assert.equal(isFactoryPresetId('dsr2000', 'factory:pss480:91'), false);
   });
+
+  it('exposes all 100 PSS-140 and 100 PSS-170/270 OPLL factory voices including Fireworks and Comet', () => {
+    const pss140Factory = getFactoryPresets('pss140');
+    assert.equal(pss140Factory.length, 101);
+    assert.equal(pss140Factory[27].id, 'factory:pss140:26');
+    assert.equal(pss140Factory[27].name, '26 Fireworks');
+
+    const pss270Factory = getFactoryPresets('pss270');
+    assert.equal(pss270Factory.length, 101);
+    assert.equal(pss270Factory[87].id, 'factory:pss270:86');
+    assert.equal(pss270Factory[87].name, '86 Comet');
+    assert.equal(pss270Factory[88].id, 'factory:pss270:87');
+    assert.equal(pss270Factory[88].name, '87 Fireworks');
+
+    const opllDefaults = getDefaultValues('pss270');
+    for (const list of [pss140Factory, pss270Factory]) {
+      for (let i = 1; i < list.length; i++) {
+        assert.equal(list[i].values.length, opllDefaults.length);
+      }
+    }
+
+    assert.equal(isFactoryPresetId('pss270', 'factory:pss270:86'), true);
+    assert.equal(isFactoryPresetId('pss140', 'factory:pss270:86'), false);
+  });
 });

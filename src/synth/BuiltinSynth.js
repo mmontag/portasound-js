@@ -7,6 +7,7 @@ import workletUrl from './synth-worklet.js?worker&url';
 export const BUILTIN_SYNTH_ID = '__builtin_synth__';
 export const CHIP_OPU = 0;
 export const CHIP_OPZ = 1;
+export const CHIP_OPLL = 2;
 export const LIVE_USER_CHANNEL = 15;
 
 export function getChipInfoForLayout(layoutKey) {
@@ -16,6 +17,22 @@ export function getChipInfoForLayout(layoutKey) {
       chipName: 'YM3420 OPU',
       voices: 12,
       label: 'Built-in Synth (YM3420 OPU)',
+    };
+  }
+  if (layoutKey === 'pss140') {
+    return {
+      chipId: CHIP_OPLL,
+      chipName: 'YM2420 OPLL',
+      voices: 9,
+      label: 'Built-in Synth (YM2420 OPLL)',
+    };
+  }
+  if (layoutKey === 'pss270') {
+    return {
+      chipId: CHIP_OPLL,
+      chipName: 'YM2413 OPLL',
+      voices: 9,
+      label: 'Built-in Synth (YM2413 OPLL)',
     };
   }
   return {

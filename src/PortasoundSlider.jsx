@@ -94,10 +94,11 @@ class PortasoundSlider extends PureComponent {
   };
 
   render() {
-    const { value, range, name, shortName, idx, label } = this.props;
+    const { value, range, name, shortName, idx, label, formatValue } = this.props;
     const { isDragging, showTransient } = this.state;
     const showBubble = isDragging || showTransient;
     const ratio = range > 1 ? value / (range - 1) : 0;
+    const displayValue = formatValue ? formatValue(value) : value;
 
     let ticks;
     if (range === 100) ticks = 11;
@@ -124,7 +125,7 @@ class PortasoundSlider extends PureComponent {
                   className='slider-value-bubble'
                   style={{ left: `${ratio * 100}%` }}
                 >
-                  {value}
+                  {displayValue}
                 </span>
               )}
             </div>

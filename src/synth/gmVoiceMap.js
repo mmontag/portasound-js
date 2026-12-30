@@ -133,6 +133,52 @@ const GM_TO_PSS480_INDEX = [
   50, 40, 95, 95, 81, 80, 80, 80,
 ];
 
+// 128 GM programs -> YM2413 (OPLL) built-in ROM instrument (1..15)
+// 1=Violin, 2=Guitar, 3=Piano, 4=Flute, 5=Clarinet, 6=Oboe, 7=Trumpet, 8=Organ,
+// 9=Horn, 10=Synthesizer, 11=Harpsichord, 12=Vibraphone, 13=Synth Bass, 14=Acoustic Bass, 15=Elec Guitar
+const GM_TO_OPLL_ROM = [
+  // 0-7 Piano
+  3, 3, 3, 3, 3, 3, 11, 11,
+  // 8-15 Chromatic Percussion
+  12, 12, 12, 12, 12, 12, 12, 11,
+  // 16-23 Organ
+  8, 8, 8, 8, 8, 8, 8, 8,
+  // 24-31 Guitar
+  2, 2, 2, 15, 15, 15, 15, 2,
+  // 32-39 Bass
+  14, 14, 14, 14, 13, 13, 13, 13,
+  // 40-47 Strings Solo
+  1, 1, 1, 14, 1, 2, 2, 14,
+  // 48-55 Ensemble
+  1, 1, 10, 10, 10, 10, 10, 7,
+  // 56-63 Brass
+  7, 9, 9, 7, 9, 7, 10, 10,
+  // 64-71 Reed
+  5, 5, 5, 6, 6, 6, 6, 5,
+  // 72-79 Pipe
+  4, 4, 4, 4, 4, 4, 4, 4,
+  // 80-87 Synth Lead
+  10, 10, 4, 10, 15, 10, 10, 10,
+  // 88-95 Synth Pad
+  10, 1, 10, 10, 1, 10, 10, 10,
+  // 96-103 Synth FX
+  12, 10, 12, 10, 12, 10, 10, 10,
+  // 104-111 Ethnic
+  2, 2, 2, 11, 12, 8, 1, 6,
+  // 112-119 Percussive
+  12, 12, 12, 12, 14, 14, 14, 14,
+  // 120-127 Sound FX
+  2, 4, 10, 4, 12, 10, 10, 14,
+];
+
+export function mapGmToOpllVoice(gmProgram) {
+  const inst = GM_TO_OPLL_ROM[(gmProgram || 0) & 0x7f];
+  return {
+    voiceIndex: inst,
+    transpose: 0,
+  };
+}
+
 export function mapGmToDsr2000Voice(gmProgram) {
   const idx = GM_TO_DSR2000_INDEX[(gmProgram || 0) & 0x7f];
   return {
@@ -150,5 +196,7 @@ export function mapGmToPss480Voice(gmProgram) {
 }
 
 export function mapGmProgramForChip(chipId, gmProgram) {
-  return chipId === 0 ? mapGmToPss480Voice(gmProgram) : mapGmToDsr2000Voice(gmProgram);
+  if (chipId === 0) return mapGmToPss480Voice(gmProgram);
+  if (chipId === 2) return mapGmToOpllVoice(gmProgram);
+  return mapGmToDsr2000Voice(gmProgram);
 }

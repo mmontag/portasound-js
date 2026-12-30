@@ -902,6 +902,33 @@ function parseDsr2000Message(msg, targetParams) {
   return voices;
 }
 
+function buildSysexOpll(values) {
+  // Compact non-hardware SysEx container for saving/sharing custom OPLL patches:
+  // F0 43 76 7F <33 7-bit param values> <checksum> F7
+  const payload = paramsOpll.map((p, i) => {
+    const v = Number.isFinite(Number(values[i])) ? Math.round(Number(values[i])) : p.value;
+    return Math.min(Math.max(v, 0), p.range - 1) & 0x7f;
+  });
+  return [0xf0, 0x43, 0x76, 0x7f, ...payload, checksum(payload) & 0x7f, 0xf7];
+}
+
+function parseOpllMessage(msg) {
+  const expectedLen = 4 + paramsOpll.length + 2;
+  if (msg.length !== expectedLen) {
+    throw new Error(`Invalid OPLL SysEx length: expected ${expectedLen} bytes, got ${msg.length}.`);
+  }
+  const payload = msg.subarray(4, 4 + paramsOpll.length);
+  const receivedChecksum = msg[4 + paramsOpll.length];
+  const expectedChecksum = checksum(payload) & 0x7f;
+  if (receivedChecksum !== expectedChecksum) {
+    throw new Error(
+      `Invalid OPLL SysEx checksum: expected 0x${expectedChecksum.toString(16)}, got 0x${receivedChecksum.toString(16)}.`
+    );
+  }
+  const values = paramsOpll.map((p, i) => Math.min(Math.max(payload[i], 0), p.range - 1));
+  return { voiceNum: 0, values };
+}
+
 function parseSysexFile(input, preferredLayoutKey = null) {
   const bytes = input instanceof Uint8Array ? input : new Uint8Array(input);
   const messages = extractSysexMessages(bytes);
@@ -912,8 +939,24 @@ function parseSysexFile(input, preferredLayoutKey = null) {
   const first = messages[0];
   const isPss480 = first.length >= 4 &&
     first[1] === 0x43 && first[2] === 0x76 && first[3] === 0x00;
+  const isOpll = first.length >= 4 &&
+    first[1] === 0x43 && first[2] === 0x76 && first[3] === 0x7f;
   const isDsr2000 = first.length >= 5 &&
     first[1] === 0x43 && first[2] === 0x73 && first[3] === 0x0D && first[4] === 0x06;
+
+  if (isOpll) {
+    const targetLayoutKey = preferredLayoutKey === 'pss140' ? 'pss140' : 'pss270';
+    const voices = [];
+    for (const msg of messages) {
+      if (msg.length >= 4 && msg[1] === 0x43 && msg[2] === 0x76 && msg[3] === 0x7f) {
+        voices.push(parseOpllMessage(msg));
+      }
+    }
+    if (voices.length === 0) {
+      throw new Error('No valid OPLL voices found in SysEx file.');
+    }
+    return { layoutKey: targetLayoutKey, voices };
+  }
 
   if (isPss480) {
     const voices = [];
@@ -990,10 +1033,107 @@ function sendSysexTestBenchImmediate(midiOutput, values) {
   sendSysexTestBenchRaw(midiOutput, values);
 }
 
+const OPLL_ROM_INSTRUMENT_NAMES = [
+  'Custom Patch',
+  'ROM 01 Violin',
+  'ROM 02 Guitar',
+  'ROM 03 Piano',
+  'ROM 04 Flute',
+  'ROM 05 Clarinet',
+  'ROM 06 Oboe',
+  'ROM 07 Trumpet',
+  'ROM 08 Organ',
+  'ROM 09 Horn',
+  'ROM 10 Synthesizer',
+  'ROM 11 Harpsichord',
+  'ROM 12 Vibraphone',
+  'ROM 13 Synth Bass',
+  'ROM 14 Acoustic Bass',
+  'ROM 15 Elec Guitar',
+];
+
+const OPLL_FX_NAMES = [
+  'Off',
+  '00 Whisper',
+  '01 Oct Fade',
+  '02 Marimba 2',
+  '03 Crystal',
+  '04 Human Voice',
+  '05 Ghost',
+  '06 Brass Dip',
+  '07 Comet',
+  '08 Detune +1',
+  '09 Synth Tom 2',
+  '0A Synth Tom 1',
+  '0B Honky-Tonk',
+  '0C Oct +1 Detune',
+  '0D Pipe Organ +1',
+  '0E Rise Retrig',
+  '0F Telephone A',
+  '10 Telephone B',
+  '11 Mandolin A',
+  '12 Mandolin B',
+  '13 Alarm Siren A',
+  '14 Alarm Siren B',
+  '15 Machine Gun',
+  '16 Raindrop',
+  '17 Whistle',
+];
+
+function formatOpllFxSpeed(v) {
+  const mult = Math.pow(2, (Number(v) - 8) / 4);
+  if (Math.abs(mult - Math.round(mult)) < 0.01) return `${Math.round(mult)}x`;
+  return `${mult.toFixed(2).replace(/0$/, '')}x`;
+}
+
+const paramsOpll = [
+  { name: 'Total Level (Modulator)', shortName: 'Level', range: 64, value: 26 },
+  { name: 'Multiplier (Modulator)', shortName: 'Freq', range: 16, value: 3 },
+  { name: 'Multiplier (Carrier)', shortName: 'Freq', range: 16, value: 1 },
+  { name: 'Waveform (Modulator)', shortName: 'Half-Sine', range: 2, value: 0 },
+  { name: 'Waveform (Carrier)', shortName: 'Half-Sine', range: 2, value: 0 },
+  { name: 'Feedback', shortName: 'Feedback', range: 8, value: 0 },
+  { name: 'Attack Rate (Modulator)', shortName: 'Attack', range: 16, value: 15 },
+  { name: 'Attack Rate (Carrier)', shortName: 'Attack', range: 16, value: 12 },
+  { name: 'Decay Rate (Modulator)', shortName: 'Decay', range: 16, value: 2 },
+  { name: 'Decay Rate (Carrier)', shortName: 'Decay', range: 16, value: 4 },
+  { name: 'Sustain Level (Modulator)', shortName: 'Sustain', range: 16, value: 14 },
+  { name: 'Sustain Level (Carrier)', shortName: 'Sustain', range: 16, value: 13 },
+  { name: 'Release Rate (Modulator)', shortName: 'Release', range: 16, value: 1 },
+  { name: 'Release Rate (Carrier)', shortName: 'Release', range: 16, value: 3 },
+  { name: 'Key Scale Level (Modulator)', shortName: 'Level KSL', range: 4, value: 0 },
+  { name: 'Key Scale Level (Carrier)', shortName: 'Level KSL', range: 4, value: 0 },
+  { name: 'Amplitude Modulation (Modulator)', shortName: 'AM', range: 2, value: 0 },
+  { name: 'Amplitude Modulation (Carrier)', shortName: 'AM', range: 2, value: 0 },
+  { name: 'Vibrato (Modulator)', shortName: 'Vibrato', range: 2, value: 0 },
+  { name: 'Vibrato (Carrier)', shortName: 'Vibrato', range: 2, value: 0 },
+  { name: 'Sustained EG (Modulator)', shortName: 'Hold EG', range: 2, value: 0 },
+  { name: 'Sustained EG (Carrier)', shortName: 'Hold EG', range: 2, value: 0 },
+  { name: 'Key Scale Rate (Modulator)', shortName: 'Rate KSR', range: 2, value: 0 },
+  { name: 'Key Scale Rate (Carrier)', shortName: 'Rate KSR', range: 2, value: 0 },
+  { name: 'Layer 1 Instrument', shortName: 'Layer 1', range: 16, value: 0 },
+  { name: 'Layer 1 Level', shortName: 'L1 Level', range: 16, value: 15 },
+  { name: 'Layer 1 HD6301 CPU FX', shortName: 'L1 FX', range: 25, value: 0 },
+  { name: 'Layer 2 Instrument', shortName: 'Layer 2', range: 17, value: 0 },
+  { name: 'Layer 2 Level', shortName: 'L2 Level', range: 16, value: 15 },
+  { name: 'Layer 2 HD6301 CPU FX', shortName: 'L2 FX', range: 25, value: 0 },
+  { name: 'HD6301 CPU FX Speed', shortName: 'FX Speed', range: 17, value: 8, formatValue: formatOpllFxSpeed },
+  { name: 'Sustain', shortName: 'Sustain', range: 2, value: 0 },
+  { name: 'Stereo Symphonic', shortName: 'Symphonic', range: 2, value: 0 },
+].map((p, idx) => ({ ...p, idx }));
+
+function sendSysexOpll() {
+  // PSS-140 and PSS-170/270 have no hardware MIDI SysEx interface
+}
+function sendSysexOpllImmediate() {
+  // No-op for external MIDI outputs
+}
+
 export {
   buildSysexPss480,
   buildSysexDsr2000,
   buildSysexTestBench,
+  buildSysexOpll,
   parseSysexFile,
   sendSysexPss480,
   sendSysexPss480Immediate,
@@ -1001,7 +1141,13 @@ export {
   sendSysexDsr2000Immediate,
   sendSysexTestBench,
   sendSysexTestBenchImmediate,
+  sendSysexOpll,
+  sendSysexOpllImmediate,
   paramsPss480,
   paramsDsr2000,
   paramsTestBench,
+  paramsOpll,
+  OPLL_ROM_INSTRUMENT_NAMES,
+  OPLL_FX_NAMES,
+  formatOpllFxSpeed,
 };

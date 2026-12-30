@@ -2,18 +2,24 @@ import {
   buildSysexPss480,
   buildSysexDsr2000,
   buildSysexTestBench,
+  buildSysexOpll,
   sendSysexPss480,
   sendSysexPss480Immediate,
   sendSysexDsr2000,
   sendSysexDsr2000Immediate,
   sendSysexTestBench,
   sendSysexTestBenchImmediate,
+  sendSysexOpll,
+  sendSysexOpllImmediate,
   paramsPss480,
   paramsDsr2000,
   paramsTestBench,
+  paramsOpll,
 } from './portasound.js';
 import { DSR2000_FACTORY_PRESETS } from './dsr2000Presets.js';
 import { PSS480_FACTORY_PRESETS } from './pss480Presets.js';
+import { PSS140_FACTORY_PRESETS } from './pss140Presets.js';
+import { PSS270_FACTORY_PRESETS } from './pss270Presets.js';
 
 export const STORE_KEY = 'portasound_presets_v2';
 export const STORE_VERSION = 2;
@@ -30,6 +36,24 @@ export const LAYOUT_LIST = [
     buildSysex: buildSysexPss480,
     sendSysex: sendSysexPss480,
     sendSysexImmediate: sendSysexPss480Immediate,
+  },
+  {
+    key: 'pss270',
+    legacyIndex: null,
+    name: 'Yamaha PSS-170/270 (YM2413)',
+    params: paramsOpll,
+    buildSysex: buildSysexOpll,
+    sendSysex: sendSysexOpll,
+    sendSysexImmediate: sendSysexOpllImmediate,
+  },
+  {
+    key: 'pss140',
+    legacyIndex: null,
+    name: 'Yamaha PSS-140 (YM2420)',
+    params: paramsOpll,
+    buildSysex: buildSysexOpll,
+    sendSysex: sendSysexOpll,
+    sendSysexImmediate: sendSysexOpllImmediate,
   },
   {
     key: 'dsr2000',
@@ -63,6 +87,8 @@ export function getDefaultValues(layoutKey) {
 
 const FACTORY_PRESETS_BY_LAYOUT = {
   pss480: PSS480_FACTORY_PRESETS.map((p) => ({ ...p, isFactory: true })),
+  pss270: PSS270_FACTORY_PRESETS.map((p) => ({ ...p, isFactory: true })),
+  pss140: PSS140_FACTORY_PRESETS.map((p) => ({ ...p, isFactory: true })),
   dsr2000: DSR2000_FACTORY_PRESETS.map((p) => ({ ...p, isFactory: true })),
 };
 
@@ -191,6 +217,7 @@ function migrateLegacyStorage(storage) {
   }
 
   for (const layout of LAYOUT_LIST) {
+    if (layout.legacyIndex == null) continue;
     for (let slot = 0; slot < 10; slot++) {
       let raw = null;
       try {

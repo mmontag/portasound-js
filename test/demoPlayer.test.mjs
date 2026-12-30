@@ -11,7 +11,7 @@ import {
   DemoMidiPlayer,
 } from '../src/synth/DemoMidiPlayer.js';
 import { DEMO_SONGS } from '../src/synth/demoSongs.js';
-import { mapGmToDsr2000Voice, mapGmToPss480Voice } from '../src/synth/gmVoiceMap.js';
+import { mapGmToDsr2000Voice, mapGmToPss480Voice, mapGmToOpllVoice } from '../src/synth/gmVoiceMap.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const repoRoot = path.resolve(__dirname, '..');
@@ -106,6 +106,10 @@ describe('DemoMidiPlayer, silence trimming & GM voice mapping', () => {
       const pss = mapGmToPss480Voice(gm);
       assert.ok(pss.voiceIndex >= 0 && pss.voiceIndex < 100, `GM ${gm} -> invalid PSS voice ${pss.voiceIndex}`);
       assert.ok(pss.transpose >= -24 && pss.transpose <= 24);
+
+      const opll = mapGmToOpllVoice(gm);
+      assert.ok(opll.voiceIndex >= 1 && opll.voiceIndex <= 15, `GM ${gm} -> invalid OPLL ROM voice ${opll.voiceIndex}`);
+      assert.equal(opll.transpose, 0);
     }
   });
 

@@ -4,9 +4,11 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import createYmfmSynth from '../src/synth/ymfm-synth.js';
-import { parseSysexFile, paramsPss480, paramsDsr2000 } from '../src/portasound.js';
+import { parseSysexFile, paramsPss480, paramsDsr2000, paramsOpll } from '../src/portasound.js';
 import { DSR2000_FACTORY_PRESETS } from '../src/dsr2000Presets.js';
 import { PSS480_FACTORY_PRESETS } from '../src/pss480Presets.js';
+import { PSS140_FACTORY_PRESETS } from '../src/pss140Presets.js';
+import { PSS270_FACTORY_PRESETS } from '../src/pss270Presets.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const repoRoot = path.resolve(__dirname, '..');
@@ -256,6 +258,138 @@ describe('Built-in ymfm WASM Synth (OPU YM3420 & OPZ YM2414)', () => {
     assert.equal(mod._synth_get_active_voices(), 2);
     const opuMix = renderStereo(mod, 4800);
     assert.ok(rms(opuMix.left, 480) > 0.05, 'OPU multitimbral ROM voices should produce audible mix');
+
+    mod._synth_reset_programs();
+    mod._synth_panic();
+    assert.equal(mod._synth_get_active_voices(), 0);
+  });
+
+  it('synthesizes tuned A4 (440 Hz), Fireworks, Comet with HD6301 FX Speed, dual-layer voices, and Stereo Symphonic on OPLL (YM2413)', async () => {
+    const mod = await createTestSynth(48000);
+    mod._synth_set_chip(2); // CHIP_OPLL (YM2413 / YM2420)
+
+    // 1. Concert pitch A4 (440 Hz) pure sine carrier check
+    const sine = paramsOpll.map((p) => p.value);
+    sine[0] = 0;   // Modulator Level = 0
+    sine[2] = 1;   // Carrier Mult = 1x
+    sine[4] = 0;   // Carrier Wave = Sine
+    sine[7] = 15;  // Carrier Attack = fastest
+    sine[9] = 0;   // Carrier Decay = hold
+    sine[11] = 15; // Carrier Sustain = max
+    sine[21] = 1;  // Carrier Hold EG = sustained
+    loadPatch(mod, sine);
+
+    mod._synth_note_on(15, 69, 127); // A4
+    const a4 = renderStereo(mod, 4800);
+    assert.ok(rms(a4.left, 480) > 0.1, 'OPLL A4 should produce audible signal');
+    const hz = estimateHz(a4.left, 48000, 960);
+    assert.ok(Math.abs(hz - 440.0) < 2.5, `OPLL A4 frequency out of tune: ${hz} Hz`);
+
+    // Pitch bend +2 semitones -> B4 (~493.88 Hz)
+    mod._synth_pitch_bend(15, 0x7f, 0x7f);
+    const bent = renderStereo(mod, 4800);
+    const bentHz = estimateHz(bent.left, 48000, 960);
+    assert.ok(Math.abs(bentHz - 493.88) < 3.5, `OPLL bent frequency out of range: ${bentHz} Hz`);
+    mod._synth_pitch_bend(15, 0x00, 0x40);
+    mod._synth_panic();
+
+    // 2. Fireworks (#26 PSS-140 == #87 PSS-270 custom FM bytes): pure OPLL chaotic feedback ramp
+    const fw140 = PSS140_FACTORY_PRESETS[26];
+    const fw270 = PSS270_FACTORY_PRESETS[87];
+    assert.equal(fw140.name, '26 Fireworks');
+    assert.equal(fw270.name, '87 Fireworks');
+    assert.deepEqual(fw140.values.slice(0, 24), fw270.values.slice(0, 24));
+
+    loadPatch(mod, fw270.values);
+    mod._synth_note_on(15, 60, 127);
+    const fwBuf = renderStereo(mod, 48000 * 1.5); // 1.5 seconds
+    const earlyRms = rms(fwBuf.left.subarray(2400, 7200));
+    const midRms = rms(fwBuf.left.subarray(24000, 48000));
+    assert.ok(earlyRms > 0.01 && midRms > 0.03, `Fireworks should evolve audibly (early=${earlyRms}, mid=${midRms})`);
+
+    // Count zero-crossings density increase as Mod AR=1 ramps into FB=7 chaotic FM crackle
+    const zcRate = (buf, s, e) => {
+      let c = 0;
+      for (let i = s + 1; i < e; i++) if (buf[i - 1] <= 0 && buf[i] > 0) c++;
+      return c;
+    };
+    const earlyZc = zcRate(fwBuf.left, 2400, 7200);
+    const lateZc = zcRate(fwBuf.left, 48000, 52800);
+    assert.ok(lateZc > earlyZc * 1.5, `Fireworks should build into denser chaotic FM harmonics (early=${earlyZc}, late=${lateZc})`);
+    mod._synth_panic();
+
+    // 3. Comet (#86 PSS-270): exact HD6301 FX 0x07 octave cycling + fade-out, and FX Speed 0.5x scaling
+    const comet = PSS270_FACTORY_PRESETS[86];
+    assert.equal(comet.name, '86 Comet');
+    assert.equal(comet.values[26], 8); // FX 0x07 + 1
+
+    loadPatch(mod, comet.values);
+    mod._synth_note_on(15, 60, 127); // C4
+    // Render 500 ms at 1.0x FX speed (step duration = 12 * 9.216 ms = 110.6 ms)
+    const comet1x = renderStereo(mod, 24000);
+    // Window A (40..90ms = Step 1: block 0), Window B (150..200ms = Step 2: block +1 -> ~2x freq), Window C (260..310ms = Step 0: block -1 -> ~0.5x freq)
+    const zcA = zcRate(comet1x.left, 1920, 4320);
+    const zcB = zcRate(comet1x.left, 7200, 9600);
+    const zcC = zcRate(comet1x.left, 12480, 14880);
+    assert.ok(zcB > zcA * 1.5, `Comet step 2 should jump up an octave (zcA=${zcA}, zcB=${zcB})`);
+    assert.ok(zcC < zcA * 0.7, `Comet step 0 should drop an octave below center (zcA=${zcA}, zcC=${zcC})`);
+    mod._synth_panic();
+
+    // Slow HD6301 FX Speed to 0.5x (param 30 = 4): Window B (150..200ms) is STILL in Step 1 (center octave)!
+    const slowComet = comet.values.slice();
+    slowComet[30] = 4; // 0.5x -> 221.2 ms per step
+    loadPatch(mod, slowComet);
+    mod._synth_note_on(15, 60, 127);
+    const cometHalf = renderStereo(mod, 24000);
+    const slowZcA = zcRate(cometHalf.left, 1920, 4320);
+    const slowZcB = zcRate(cometHalf.left, 7200, 9600);
+    assert.ok(
+      Math.abs(slowZcB - slowZcA) < slowZcA * 0.25,
+      `At 0.5x FX speed, Comet should still be on step 1 at 150..200ms (slowZcA=${slowZcA}, slowZcB=${slowZcB})`
+    );
+    mod._synth_panic();
+
+    // 4. Dual-layer voices (Emergency Alarm #84 & Oboe + Vibraphone #62) & Stereo Symphonic
+    loadPatch(mod, PSS270_FACTORY_PRESETS[84].values); // Emergency Alarm (2 layers: FX 0x13 + FX 0x14)
+    mod._synth_note_on(15, 60, 127);
+    assert.equal(mod._synth_get_active_voices(), 2);
+    const alarm = renderStereo(mod, 4800);
+    assert.ok(rms(alarm.left, 480) > 0.05);
+    mod._synth_panic();
+
+    loadPatch(mod, PSS270_FACTORY_PRESETS[62].values); // Oboe & Vibraphone (ROM 6 + ROM 12)
+    mod._synth_note_on(15, 64, 127);
+    assert.equal(mod._synth_get_active_voices(), 2);
+    const dualRom = renderStereo(mod, 4800);
+    assert.ok(rms(dualRom.left, 480) > 0.03);
+    mod._synth_panic();
+
+    // Stereo Symphonic widens single-layer voice into L/R detuned pair
+    const symph = PSS270_FACTORY_PRESETS[0].values.slice();
+    symph[32] = 1; // Stereo Symphonic ON
+    loadPatch(mod, symph);
+    mod._synth_note_on(15, 60, 127);
+    assert.equal(mod._synth_get_active_voices(), 2);
+    const wide = renderStereo(mod, 4800);
+    let diffSq = 0;
+    for (let i = 480; i < wide.left.length; i++) {
+      const d = wide.left[i] - wide.right[i];
+      diffSq += d * d;
+    }
+    assert.ok(Math.sqrt(diffSq / (wide.left.length - 480)) > 0.005, 'Stereo Symphonic should produce stereo L/R width');
+    mod._synth_panic();
+
+    // 5. Multitimbral OPLL demo (channels 0..14 use YM2413 built-in ROM 1..15 while ch 15 stays custom)
+    loadPatch(mod, PSS140_FACTORY_PRESETS[26].values);
+    mod._synth_program_change(0, 3, 0); // ROM 3 Piano
+    mod._synth_program_change(1, 14, 0); // ROM 14 Acoustic Bass
+    mod._synth_program_change(15, -1, 0); // Live editor
+    mod._synth_note_on(0, 64, 110);
+    mod._synth_note_on(1, 40, 110);
+    mod._synth_note_on(15, 60, 110);
+    assert.equal(mod._synth_get_active_voices(), 3);
+    const opllMix = renderStereo(mod, 4800);
+    assert.ok(rms(opllMix.left, 480) > 0.05);
 
     mod._synth_reset_programs();
     mod._synth_panic();

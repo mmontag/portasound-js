@@ -7,13 +7,16 @@ import {
   buildSysexPss480,
   buildSysexDsr2000,
   buildSysexTestBench,
+  buildSysexOpll,
   parseSysexFile,
   sendSysexPss480Immediate,
   sendSysexDsr2000Immediate,
   sendSysexTestBenchImmediate,
+  sendSysexOpllImmediate,
   paramsPss480,
   paramsDsr2000,
   paramsTestBench,
+  paramsOpll,
 } from '../src/portasound.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -144,5 +147,28 @@ describe('SysEx validation and null-safe MIDI sending', () => {
     assert.doesNotThrow(() => sendSysexPss480Immediate(null, paramsPss480.map((p) => p.value)));
     assert.doesNotThrow(() => sendSysexDsr2000Immediate(undefined, paramsDsr2000.map((p) => p.value)));
     assert.doesNotThrow(() => sendSysexTestBenchImmediate(null, paramsTestBench.map((p) => p.value)));
+    assert.doesNotThrow(() => sendSysexOpllImmediate(null, paramsOpll.map((p) => p.value)));
+  });
+
+  it('round-trips OPLL (PSS-140 / PSS-270) patch SysEx container cleanly', () => {
+    const defaults = paramsOpll.map((p) => p.value);
+    const mins = paramsOpll.map(() => 0);
+    const maxs = paramsOpll.map((p) => p.range - 1);
+
+    for (const vals of [defaults, mins, maxs]) {
+      const bytes = buildSysexOpll(vals);
+      assert.equal(bytes.length, 4 + paramsOpll.length + 2);
+      const parsed = parseSysexFile(bytes);
+      assert.equal(parsed.layoutKey, 'pss270');
+      assert.deepEqual(parsed.voices[0].values, vals);
+
+      const parsed140 = parseSysexFile(bytes, 'pss140');
+      assert.equal(parsed140.layoutKey, 'pss140');
+      assert.deepEqual(parsed140.voices[0].values, vals);
+    }
+
+    const bad = Uint8Array.from(buildSysexOpll(defaults));
+    bad[bad.length - 2] ^= 0x01;
+    assert.throws(() => parseSysexFile(bad), /checksum/i);
   });
 });

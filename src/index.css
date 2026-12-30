@@ -180,8 +180,8 @@ h3.label {
   position: absolute;
   top: 50%;
   transform: translate(-50%, -50%) rotate(90deg);
-  width: var(--tick-height);
-  padding: 2px 0;
+  min-width: var(--tick-height);
+  padding: 2px 3px;
   background: var(--bg);
   color: #fff;
   font-size: 10px;
@@ -200,6 +200,30 @@ h3.label {
   width: 100px;
   flex-direction: column;
   justify-content: center;
+}
+
+.opll-select-column {
+  display: inline-flex;
+  flex-direction: column;
+  vertical-align: middle;
+  gap: 8px;
+  margin: 10px 14px 10px 0;
+  width: 170px;
+}
+
+.opll-select-row {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.opll-select-row select {
+  width: 100%;
+  color: var(--text);
+}
+
+.opll-select-row select:disabled {
+  opacity: 0.4;
 }
 
 .button-container .label {

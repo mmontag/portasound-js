@@ -19,6 +19,7 @@ import {
   toSysexFilename,
 } from './presets';
 import { PSS480 } from './PSS480';
+import { PSSOpll } from './PSSOpll';
 import { DSR2000 } from './DSR2000';
 import { TestBench } from './TestBench';
 import { ConfirmDialog } from './ConfirmDialog';
@@ -47,6 +48,8 @@ const DEMO_SONG_ID_KEY = 'demoSongId';
 
 const LAYOUT_COMPONENTS = {
   pss480: PSS480,
+  pss270: PSSOpll,
+  pss140: PSSOpll,
   dsr2000: DSR2000,
   testbench: TestBench,
 };
@@ -1053,8 +1056,12 @@ class App extends React.Component {
     const selectedHardware = !isBuiltin
       ? midiOutputs.find((o) => o.id === midiOutputId)
       : null;
+    const isOpllDual =
+      (layoutKey === 'pss140' || layoutKey === 'pss270') &&
+      (workingValues[27] > 0 || workingValues[32] > 0);
+    const voiceLabel = isOpllDual ? '4-voice dual' : `${chipInfo.voices}-voice`;
     const keyboardDeviceLabel = isBuiltin
-      ? `${chipInfo.chipName} · ${chipInfo.voices}-voice`
+      ? `${chipInfo.chipName} · ${voiceLabel}`
       : selectedHardware
       ? `MIDI: ${selectedHardware.name}`
       : 'MIDI Device';
