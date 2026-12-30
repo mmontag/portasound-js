@@ -116,7 +116,7 @@ export function PSSOpll(p) {
       </div>
 
       <div className="param-group">
-        <h2 className="param-group-label label">Carrier (Custom Patch)</h2>
+        <h2 className="param-group-label label">Carrier</h2>
         <div className="param-subgroup">
           <h3 className="label">Oscillator</h3>
           {[2, 15].map((idx) => (
@@ -154,7 +154,7 @@ export function PSSOpll(p) {
       </div>
 
       <div className="param-group">
-        <h2 className="param-group-label label">Modulator (Custom Patch)</h2>
+        <h2 className="param-group-label label">Modulator</h2>
         <div className="param-subgroup">
           <h3 className="label">Oscillator</h3>
           {[0, 1, 14].map((idx) => (
