@@ -349,7 +349,26 @@ describe('Built-in ymfm WASM Synth (OPU YM3420 & OPZ YM2414)', () => {
     );
     mod._synth_panic();
 
-    // 4. Dual-layer voices (Emergency Alarm #84 & Oboe + Vibraphone #62) & Stereo Symphonic
+    // 4. Retriggering FX presets (b2 = 0x60: Telephone Bell #83 & Machine Gun #98 must keep retriggering while held)
+    loadPatch(mod, PSS270_FACTORY_PRESETS[83].values); // Telephone Bell (dual antiphase 36.9 ms ring)
+    mod._synth_note_on(15, 60, 127);
+    const phone = renderStereo(mod, 24000); // 500 ms
+    const phoneLateRms = rms(phone.left.subarray(14400, 24000));
+    assert.ok(phoneLateRms > 0.08, `Telephone Bell should keep ringing continuously while held (lateRms=${phoneLateRms})`);
+    mod._synth_note_off(15, 60);
+    renderStereo(mod, 24000); // 500 ms release -> should decay cleanly without retriggering after noteOff
+    const phoneAfterOff = renderStereo(mod, 4800);
+    assert.ok(rms(phoneAfterOff.left) < 0.02, `Telephone Bell should stop retriggering after noteOff`);
+    mod._synth_panic();
+
+    loadPatch(mod, PSS270_FACTORY_PRESETS[98].values); // Machine Gun (73.7 ms bursts)
+    mod._synth_note_on(15, 60, 127);
+    const mg = renderStereo(mod, 24000); // 500 ms
+    const mgLateRms = rms(mg.left.subarray(14400, 24000));
+    assert.ok(mgLateRms > 0.03, `Machine Gun should keep firing bursts while held (lateRms=${mgLateRms})`);
+    mod._synth_panic();
+
+    // 5. Dual-layer voices (Emergency Alarm #84 & Oboe + Vibraphone #62) & Stereo Symphonic
     loadPatch(mod, PSS270_FACTORY_PRESETS[84].values); // Emergency Alarm (2 layers: FX 0x13 + FX 0x14)
     mod._synth_note_on(15, 60, 127);
     assert.equal(mod._synth_get_active_voices(), 2);

@@ -1210,6 +1210,7 @@ void FmSynthEngine::opllFxInitSlot(uint32_t slot_idx)
 	auto &v = m_voices[slot_idx];
 	v.opllFxStep = 0;
 	v.opllFxTimer = 0;
+	v.opllRetrigSamplesLeft = 0;
 	v.opllCurrPitch12 = v.opllBasePitch12;
 	v.opllFxAtten = v.opllBaseAtten;
 
@@ -1248,9 +1249,12 @@ void FmSynthEngine::opllFxOnTimerZero(uint32_t slot_idx)
 	bool sust = (v.voiceProgram < 0 && m_opllParams[31] != 0) || m_midiChannels[v.midiChannel & 0x0F].sustainPedal;
 
 	// Bit 5 (0x20): Key-Off before updating pitch/volume
+	bool did_key_off = false;
 	if ((v.opllFxFlags & 0x40u) != 0 && (b2 & 0x20u) != 0)
 	{
 		opllWriteChannelPitchAndKey(slot_idx, v.opllCurrPitch12, false, false);
+		v.opllRetrigSamplesLeft = 0;
+		did_key_off = true;
 	}
 
 	// Apply this step's pitch offset
@@ -1277,10 +1281,16 @@ void FmSynthEngine::opllFxOnTimerZero(uint32_t slot_idx)
 			opllWriteChannelInstVol(slot_idx);
 		}
 
-		// Bit 6 (0x40): Key-On retrigger if note is still held
+		// Bit 6 (0x40): Key-On retrigger if note is still held.
+		// When both 0x20 (Key-Off) and 0x40 (Key-On) are set in the same step, defer Key-On by
+		// ~8 YM2413 samples (~160 us, matching the HD6301 gap between $C820 and $C899) so ymfm
+		// clocks through key_on=0 and triggers EG_DEPRESS -> EG_ATTACK cleanly.
 		if ((b2 & 0x40u) != 0 && (v.state == VoiceState::Active || v.state == VoiceState::Sustained))
 		{
-			opllWriteChannelPitchAndKey(slot_idx, v.opllCurrPitch12, true, sust);
+			if (did_key_off)
+				v.opllRetrigSamplesLeft = 8;
+			else
+				opllWriteChannelPitchAndKey(slot_idx, v.opllCurrPitch12, true, sust);
 		}
 	}
 
@@ -1498,6 +1508,7 @@ void FmSynthEngine::dampVoiceSlot(uint32_t slot_idx)
 	else
 	{
 		m_voices[slot_idx].opllFxFlags = 0;
+		m_voices[slot_idx].opllRetrigSamplesLeft = 0;
 		m_opll.write_reg(static_cast<uint8_t>(0x30 + slot_idx),
 		                 static_cast<uint8_t>(((m_voices[slot_idx].opllInst & 0x0Fu) << 4) | 0x0Fu));
 		opllWriteChannelPitchAndKey(slot_idx, m_voices[slot_idx].opllCurrPitch12, false, false);
@@ -1642,6 +1653,9 @@ void FmSynthEngine::releaseVoiceSlot(uint32_t slot_idx)
 	}
 	else
 	{
+		// Mirrors XC194A0 $E028: clear bit 6 (key/vol FX) on Note Off while pitch FX (bit 7) may trail out
+		v.opllFxFlags &= static_cast<uint8_t>(~0x40u);
+		v.opllRetrigSamplesLeft = 0;
 		bool sust = (v.voiceProgram < 0 && m_opllParams[31] != 0) || m_midiChannels[v.midiChannel & 0x0F].sustainPedal;
 		opllWriteChannelPitchAndKey(slot_idx, v.opllCurrPitch12, false, sust);
 	}
@@ -2221,6 +2235,21 @@ void FmSynthEngine::stepChipSample(float &out_l, float &out_r)
 			tickOpllFx();
 		}
 		m_opll.generate_stereo(m_panLeft.data(), m_panRight.data(), out_l, out_r);
+		for (uint32_t i = 0; i < OPLL_VOICES; i++)
+		{
+			auto &v = m_voices[i];
+			if (v.opllRetrigSamplesLeft > 0)
+			{
+				v.opllRetrigSamplesLeft--;
+				if (v.opllRetrigSamplesLeft == 0 &&
+				    (v.state == VoiceState::Active || v.state == VoiceState::Sustained))
+				{
+					bool sust = (v.voiceProgram < 0 && m_opllParams[31] != 0) ||
+					            m_midiChannels[v.midiChannel & 0x0F].sustainPedal;
+					opllWriteChannelPitchAndKey(i, v.opllCurrPitch12, true, sust);
+				}
+			}
+		}
 		return;
 	}
 

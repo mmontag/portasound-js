@@ -154,6 +154,7 @@ private:
 		uint8_t opllFxStep = 0;
 		uint8_t opllFxFlags = 0;     // bit 7 = pitch active, bit 6 = key/vol active
 		uint8_t opllFxTimer = 0;     // ticks remaining in current step (0..63)
+		uint16_t opllRetrigSamplesLeft = 0; // chip samples between key-off & key-on for b2=0x60 retriggers
 
 		PendingNote pending;
 	};
