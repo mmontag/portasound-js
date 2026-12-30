@@ -66,7 +66,7 @@ export function ChorusSubgroup({ chorus, onChorusChange, presetUnison }) {
       <PortasoundSlider
         idx="chorus-unison-detune"
         name="Unison Detune"
-        shortName="Detune"
+        shortName="Unison Detune"
         range={51}
         value={state.unisonDetune}
         savedValue={DEFAULT_CHORUS_STATE.unisonDetune}
