@@ -1,4 +1,6 @@
 import {
+  DEFAULT_LAYOUT_KEY,
+  DEFAULT_PRESET_ID,
   INIT_PRESET_ID,
   LAYOUTS_BY_KEY,
   findFactoryPreset,
@@ -249,6 +251,17 @@ export function encodeUrlSearch({
   portamento,
 }) {
   if (!LAYOUTS_BY_KEY[layoutKey]) return '';
+  const fx = encodeFxData(chorus, portamento);
+  if (
+    layoutKey === DEFAULT_LAYOUT_KEY &&
+    !isCustomPreset &&
+    activePresetId === DEFAULT_PRESET_ID &&
+    !isDirty &&
+    !fx
+  ) {
+    return '';
+  }
+
   const params = new URLSearchParams();
   params.set('m', layoutKey);
 
@@ -266,7 +279,6 @@ export function encodeUrlSearch({
     }
   }
 
-  const fx = encodeFxData(chorus, portamento);
   if (fx) params.set('fx', fx);
 
   return `?${params.toString()}`;

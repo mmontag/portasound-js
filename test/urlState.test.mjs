@@ -1,6 +1,8 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  DEFAULT_LAYOUT_KEY,
+  DEFAULT_PRESET_ID,
   INIT_PRESET_ID,
   LAYOUT_LIST,
   getDefaultValues,
@@ -124,6 +126,35 @@ describe('URL state bit-packed codec & query serialization', () => {
   it('builds compact query strings for clean factory, dirty factory, and named custom presets', () => {
     const fw = getFactoryPresets('pss140').find((p) => p.id === 'factory:pss140:26');
     assert.ok(fw);
+
+    // 0. Clean default state (PSS-170/270 + 01 Piano 2 + default FX) collapses to bare '/'
+    const defaultPreset = getFactoryPresets(DEFAULT_LAYOUT_KEY).find((p) => p.id === DEFAULT_PRESET_ID);
+    assert.ok(defaultPreset);
+    assert.equal(
+      encodeUrlSearch({
+        layoutKey: DEFAULT_LAYOUT_KEY,
+        activePresetId: defaultPreset.id,
+        activePresetName: defaultPreset.name,
+        isCustomPreset: false,
+        isDirty: false,
+        workingValues: defaultPreset.values,
+        chorus: DEFAULT_CHORUS_STATE,
+        portamento: DEFAULT_PORTAMENTO_STATE,
+      }),
+      ''
+    );
+    // Adding non-default FX on the default preset emits ?m=pss270&p=1&fx=...
+    const defaultWithFx = encodeUrlSearch({
+      layoutKey: DEFAULT_LAYOUT_KEY,
+      activePresetId: defaultPreset.id,
+      activePresetName: defaultPreset.name,
+      isCustomPreset: false,
+      isDirty: false,
+      workingValues: defaultPreset.values,
+      chorus: { ...DEFAULT_CHORUS_STATE, symphonic: 1 },
+      portamento: DEFAULT_PORTAMENTO_STATE,
+    });
+    assert.match(defaultWithFx, /^\?m=pss270&p=1&fx=[A-Za-z0-9_-]{6}$/);
 
     // 1. Clean factory preset: only m & p
     const cleanSearch = encodeUrlSearch({

@@ -2,6 +2,8 @@ import React from 'react';
 import './App.css';
 import { parseSysexFile } from './portasound';
 import {
+  DEFAULT_LAYOUT_KEY,
+  DEFAULT_PRESET_ID,
   INIT_PRESET_ID,
   INIT_PRESET_NAME,
   LAYOUT_LIST,
@@ -100,8 +102,15 @@ class App extends React.Component {
     const urlState =
       typeof window !== 'undefined' ? decodeUrlSearch(window.location.search) : null;
 
-    let layoutKey = store.activeLayout;
-    const activePresetByLayout = { ...store.activePresetByLayout };
+    // Active model/preset comes from the URL (or clean defaults on '/'), never from localStorage;
+    // localStorage only persists the User Presets library and device-local preferences.
+    let layoutKey = DEFAULT_LAYOUT_KEY;
+    const activePresetByLayout = Object.fromEntries(
+      LAYOUT_LIST.map((l) => [
+        l.key,
+        l.key === DEFAULT_LAYOUT_KEY ? DEFAULT_PRESET_ID : INIT_PRESET_ID,
+      ])
+    );
     let sharedPreset = null;
     let initialValues = null;
     let chorus = { ...DEFAULT_CHORUS_STATE };
@@ -227,7 +236,6 @@ class App extends React.Component {
     window.addEventListener('keydown', this.handleWindowDragKeyDown);
     window.addEventListener('keydown', this.handlePresetHotkey);
     this.scheduleStatusClear();
-    this.scheduleUrlSync(true);
   }
 
   componentDidUpdate(prevProps, prevState) {
@@ -300,7 +308,7 @@ class App extends React.Component {
       chorus,
       portamento,
     });
-    if (!nextSearch || window.location.search === nextSearch) return;
+    if (window.location.search === nextSearch) return;
     try {
       window.history.replaceState(
         null,
