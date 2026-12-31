@@ -22,7 +22,7 @@ function formatUnisonDetune(v) {
   return `±${Number(v)}¢`;
 }
 
-export function ChorusSubgroup({ chorus, onChorusChange, presetUnison }) {
+export function ChorusSubgroup({ chorus, onChorusChange, presetUnison, toggleDemo, demoPlaying }) {
   const state = chorus || DEFAULT_CHORUS_STATE;
   const unisonValue = presetUnison ? presetUnison.value : state.unison;
   const unisonLabel = presetUnison?.label || 'Unison';
@@ -81,6 +81,15 @@ export function ChorusSubgroup({ chorus, onChorusChange, presetUnison }) {
           value={unisonValue}
           handleParamChange={handleUnisonToggle}
         />
+        {toggleDemo && (
+          <div className="button-container">
+            <label htmlFor="demo" className="label">
+              <span className={`button-lamp ${demoPlaying ? 'on' : 'off'}`} aria-hidden="true" />
+              Demonstration Start/Stop
+            </label>
+            <button id="demo" className="yellow" onClick={toggleDemo} aria-pressed={Boolean(demoPlaying)} />
+          </div>
+        )}
       </div>
     </div>
   );

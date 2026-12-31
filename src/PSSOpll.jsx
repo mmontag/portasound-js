@@ -101,18 +101,12 @@ export function PSSOpll(p) {
             />
           ))}
         </div>
-        <ChorusSubgroup chorus={p.chorus} onChorusChange={p.onChorusChange} />
-        <div className="param-subgroup">
-          <div className="button-column">
-            <div className="button-container">
-              <label htmlFor="demo" className="label">
-                <span className={`button-lamp ${p.demoPlaying ? 'on' : 'off'}`} aria-hidden="true" />
-                Demonstration Start/Stop
-              </label>
-              <button id="demo" className="yellow" onClick={p.toggleDemo} aria-pressed={Boolean(p.demoPlaying)} />
-            </div>
-          </div>
-        </div>
+        <ChorusSubgroup
+          chorus={p.chorus}
+          onChorusChange={p.onChorusChange}
+          toggleDemo={p.toggleDemo}
+          demoPlaying={p.demoPlaying}
+        />
       </div>
 
       <div className="param-group">
