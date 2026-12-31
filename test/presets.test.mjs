@@ -68,7 +68,7 @@ describe('Preset store persistence & legacy migration', () => {
     const corrupt = createMemoryStorage({ [STORE_KEY]: '{broken' });
     const loaded = loadStore(corrupt);
     assert.ok(loaded.error);
-    assert.equal(loaded.store.activeLayout, 'pss480');
+    assert.equal(loaded.store.activeLayout, 'pss270');
     assert.deepEqual(loaded.store.presets.pss480, []);
 
     const throwingStorage = {

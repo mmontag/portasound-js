@@ -1,4 +1,4 @@
-export const DEFAULT_DEMO_SONG_ID = 'portasound-bossa';
+export const DEFAULT_DEMO_SONG_ID = 'pss270-demo';
 export const DROPPED_DEMO_SONG_ID = '__dropped_midi__';
 
 export const DEMO_SONGS = [
@@ -109,7 +109,7 @@ export const DEMO_SONGS = [
 export const DEMO_SONGS_BY_ID = Object.fromEntries(DEMO_SONGS.map((s) => [s.id, s]));
 
 export function getDemoSong(songId) {
-  return DEMO_SONGS_BY_ID[songId] || DEMO_SONGS[0];
+  return DEMO_SONGS_BY_ID[songId] || DEMO_SONGS_BY_ID[DEFAULT_DEMO_SONG_ID] || DEMO_SONGS[0];
 }
 
 export function formatDroppedMidiName(filename) {

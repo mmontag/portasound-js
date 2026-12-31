@@ -27,7 +27,8 @@ export const LEGACY_LAYOUT_KEY = 'parameterLayout';
 export const INIT_PRESET_ID = 'init';
 export const INIT_PRESET_NAME = 'Init';
 
-export const DEFAULT_LAYOUT_KEY = 'pss480';
+export const DEFAULT_LAYOUT_KEY = 'pss270';
+export const DEFAULT_PRESET_ID = 'factory:pss270:01';
 
 export const LAYOUT_LIST = [
   {
@@ -188,7 +189,8 @@ export function createEmptyStore() {
   const activePresetByLayout = {};
   for (const layout of LAYOUT_LIST) {
     presets[layout.key] = [];
-    activePresetByLayout[layout.key] = INIT_PRESET_ID;
+    activePresetByLayout[layout.key] =
+      layout.key === DEFAULT_LAYOUT_KEY ? DEFAULT_PRESET_ID : INIT_PRESET_ID;
   }
   return {
     version: STORE_VERSION,
