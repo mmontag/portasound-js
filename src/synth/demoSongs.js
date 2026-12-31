@@ -1,12 +1,69 @@
-export const DEFAULT_DEMO_SONG_ID = 'central-park-west';
+export const DEFAULT_DEMO_SONG_ID = 'portasound-bossa';
 export const DROPPED_DEMO_SONG_ID = '__dropped_midi__';
 
 export const DEMO_SONGS = [
+  {
+    id: 'portasound-bossa',
+    name: 'PortaSound Bossa',
+    category: 'Keyboard Demos',
+    mode: 'multitimbral',
+    leadChannel: 0,
+    url: '/midi/portasound-bossa.mid',
+  },
+  {
+    id: 'tokyo-fm-breeze',
+    name: 'Tokyo FM Breeze',
+    category: 'Keyboard Demos',
+    mode: 'multitimbral',
+    leadChannel: 0,
+    url: '/midi/tokyo-fm-breeze.mid',
+  },
+  {
+    id: 'fm-fusion-showcase',
+    name: 'FM Fusion Showcase',
+    category: 'Keyboard Demos',
+    mode: 'multitimbral',
+    leadChannel: 0,
+    url: '/midi/fm-fusion-showcase.mid',
+  },
+  {
+    id: 'showroom-ragtime',
+    name: 'Showroom Ragtime',
+    category: 'Keyboard Demos',
+    mode: 'multitimbral',
+    leadChannel: 0,
+    url: '/midi/showroom-ragtime.mid',
+  },
+  {
+    id: 'pss270-demo',
+    name: 'Yamaha PSS-170/270 Demo',
+    category: 'Keyboard Demos',
+    mode: 'multitimbral',
+    leadChannel: 0,
+    url: '/midi/pss270-demo.mid',
+  },
+  {
+    id: 'pss480-demo-1',
+    name: 'Yamaha PSS-480 Demo 1',
+    category: 'Keyboard Demos',
+    mode: 'multitimbral',
+    leadChannel: 0,
+    url: '/midi/pss480-demo-1.mid',
+  },
+  {
+    id: 'pss480-demo-2',
+    name: 'Yamaha PSS-480 Demo 2',
+    category: 'Keyboard Demos',
+    mode: 'multitimbral',
+    leadChannel: 0,
+    url: '/midi/pss480-demo-2.mid',
+  },
   {
     id: 'central-park-west',
     name: 'Coltrane – Central Park West',
     category: 'Multitimbral',
     mode: 'multitimbral',
+    leadChannel: 2,
     url: '/midi/central-park-west.mid',
   },
   {
@@ -14,6 +71,7 @@ export const DEMO_SONGS = [
     name: 'Erroll Garner – Misty',
     category: 'Multitimbral',
     mode: 'multitimbral',
+    leadChannel: 3,
     url: '/midi/misty.mid',
   },
   {
@@ -21,6 +79,7 @@ export const DEMO_SONGS = [
     name: 'Horace Silver – Opus de Funk',
     category: 'Multitimbral',
     mode: 'multitimbral',
+    leadChannel: 0,
     url: '/midi/opus-de-funk.mid',
   },
   {
@@ -28,6 +87,7 @@ export const DEMO_SONGS = [
     name: 'Vivaldi – Oboe & Bassoon Concerto',
     category: 'Multitimbral',
     mode: 'multitimbral',
+    leadChannel: 0,
     url: '/midi/vivaldi-rv545.mid',
   },
   {
