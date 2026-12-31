@@ -98,13 +98,17 @@ function extractPss270Demo(romPath, outPath) {
   const chordChanges = []; // { tick, code }
 
   let activeNote = null;
+  const rhythmEvents = []; // { tick, code } from 0xB0/0xB1 ROM rhythm opcodes
 
   for (let steps = 0; steps < 1000; steps++) {
     const b = rom[0x13b9 + pos];
     if (b >= 0x80) {
       const hi = b & 0xf0;
       const lo = b & 0x0f;
-      if (hi === 0x80 || hi === 0xa0 || hi === 0xb0) {
+      if (hi === 0x80 || hi === 0xa0) {
+        pos++;
+      } else if (hi === 0xb0) {
+        rhythmEvents.push({ tick, code: b });
         pos++;
       } else if (hi === 0xc0) {
         oct += (lo & 2) ? -24 : (lo & 1) ? 12 : -12;
@@ -191,6 +195,20 @@ function extractPss270Demo(romPath, outPath) {
     { tick: 0, bytes: [0xb2, 7, 94] },
     { tick: 0, bytes: [0xb2, 10, 78] },
   ];
+  // Channel 10 (ch 9): Auto-Rhythm 8-Beat Pop Drum Track (silent on FM-only synth; ready for rhythm engine)
+  const trkDrums = [
+    trackNameEvent('PSS-270 Rhythm'),
+    { tick: 0, bytes: [0xb9, 7, 96] },
+  ];
+  const pushDrum = (t, note, vel) => {
+    const ts = Math.round(t);
+    if (ts < 0 || ts >= totalTicks) return;
+    trkDrums.push({ tick: ts, bytes: [0x99, note, vel] });
+    trkDrums.push({ tick: Math.min(totalTicks, ts + 24), bytes: [0x89, note, 0] });
+  };
+  const fillBars = new Set(
+    rhythmEvents.filter((e) => e.code === 0xb1).map((e) => Math.floor(e.tick / (tpqn * 4)))
+  );
 
   // Classic Yamaha PSS-270 8-beat pop accompaniment pattern driven by exact ROM chord changes
   const barTicks = tpqn * 4;
@@ -198,6 +216,26 @@ function extractPss270Demo(romPath, outPath) {
   const firstChordTick = chordChanges[0]?.tick ?? 0;
 
   for (let barStart = firstChordTick; barStart < totalTicks - beatTicks; barStart += barTicks) {
+    const barIdx = Math.floor(barStart / barTicks);
+    const isFill = fillBars.has(barIdx);
+
+    // 8-beat pop drum groove on MIDI CH 10 (ch 9)
+    for (let e = 0; e < 8; e++) {
+      pushDrum(barStart + e * (beatTicks / 2), e === 7 && isFill ? 46 : 42, e % 2 === 0 ? 84 : 64);
+    }
+    pushDrum(barStart + 0.0 * beatTicks, 36, 104); // Kick
+    pushDrum(barStart + 1.0 * beatTicks, 38, 94);  // Snare
+    pushDrum(barStart + 1.5 * beatTicks, 36, 86);  // Kick syncopation
+    pushDrum(barStart + 2.5 * beatTicks, 36, 96);  // Kick
+    pushDrum(barStart + 3.0 * beatTicks, 38, 98);  // Snare
+    if (isFill) {
+      pushDrum(barStart + 3.25 * beatTicks, 48, 88); // High Tom
+      pushDrum(barStart + 3.5 * beatTicks, 45, 92);  // Mid Tom
+      pushDrum(barStart + 3.75 * beatTicks, 43, 96); // Low Tom
+    } else if (barIdx === 0 || fillBars.has(barIdx - 1)) {
+      pushDrum(barStart, 49, 88); // Crash on section downbeat
+    }
+
     // 4-beat bar with gentle 80s pop-ballad comping & root-fifth bass
     const chordHits = [
       { off: 0, dur: beatTicks * 1.4, vel: 72 },
@@ -238,8 +276,8 @@ function extractPss270Demo(romPath, outPath) {
     }
   }
 
-  writeMidiFile(outPath, tpqn, [trkLead, trkChords, trkBass]);
-  console.log(`Wrote ${path.relative(repoRoot, outPath)} (${melodyNotes.length} melody notes, ${chordChanges.length} ROM chords)`);
+  writeMidiFile(outPath, tpqn, [trkLead, trkChords, trkBass, trkDrums]);
+  console.log(`Wrote ${path.relative(repoRoot, outPath)} (${melodyNotes.length} melody notes, ${chordChanges.length} ROM chords, CH 10 rhythm)`);
 }
 
 // ============================================================================
@@ -261,9 +299,11 @@ const PSS480_DEMO_VOICE_TO_GM = {
   85: 62,  // Brass / Synth Fanfare
 };
 
-function extractPss480Song(romPath, outPath, { name, bpm, tpqn = 24, trackRanges, defaultPrograms, pans, volumes, pitchOffset }) {
+function extractPss480Song(romPath, outPath, { name, bpm, tpqn = 24, trackRanges, defaultPrograms, pans, volumes, pitchOffset, rhythmStyle = 'pop' }) {
   const rom = fs.readFileSync(romPath);
   const tracks = [];
+  let maxTick = 0;
+  let firstNoteTick = Infinity;
 
   for (let ch = 0; ch < trackRanges.length; ch++) {
     const [start, end] = trackRanges[ch];
@@ -292,6 +332,7 @@ function extractPss480Song(romPath, outPath, { name, bpm, tpqn = 24, trackRanges
       } else if (b >= 0x40 && b <= 0x7f) {
         const note = Math.min(Math.max((b & 0x3f) + pitchOffset, 24), 108);
         held.add(note);
+        if (tick < firstNoteTick) firstNoteTick = tick;
         evs.push({ tick, bytes: [0x90 | ch, note, ch === 0 ? 104 : 88] });
       } else if (b < 0x40) {
         const note = Math.min(Math.max((b & 0x3f) + pitchOffset, 24), 108);
@@ -304,11 +345,60 @@ function extractPss480Song(romPath, outPath, { name, bpm, tpqn = 24, trackRanges
     for (const note of held) {
       evs.push({ tick, bytes: [0x80 | ch, note, 0] });
     }
+    if (tick > maxTick) maxTick = tick;
     tracks.push(evs);
   }
 
+  // Channel 10 (ch 9): PCM Rhythm Track (matched to PSS-480 demo tempo & bar grid)
+  const trkDrums = [
+    trackNameEvent(`${name} Rhythm`),
+    { tick: 0, bytes: [0xb9, 7, 98] },
+  ];
+  const pushDrum = (t, note, vel) => {
+    const ts = Math.round(t);
+    if (ts < 0 || ts >= maxTick) return;
+    trkDrums.push({ tick: ts, bytes: [0x99, note, vel] });
+    trkDrums.push({ tick: Math.min(maxTick, ts + Math.max(4, Math.round(tpqn / 4))), bytes: [0x89, note, 0] });
+  };
+  const barTicks = tpqn * 4;
+  const startBar = Math.floor((Number.isFinite(firstNoteTick) ? firstNoteTick : 0) / barTicks) * barTicks;
+  for (let barStart = startBar, barIdx = 0; barStart < maxTick - tpqn; barStart += barTicks, barIdx++) {
+    const isFill = (barIdx % 8) === 7;
+    if (barIdx % 8 === 0) pushDrum(barStart, 49, 92); // Crash
+    if (rhythmStyle === 'synthpop') {
+      // 80s Yamaha synth-pop/funk groove (kick, snare+clap, 8th/16th hi-hats, cowbell accents)
+      for (let s = 0; s < 8; s++) {
+        pushDrum(barStart + s * (tpqn / 2), s === 7 ? 46 : 42, s % 2 === 0 ? 86 : 66);
+      }
+      pushDrum(barStart + 0.0 * tpqn, 36, 108);
+      pushDrum(barStart + 1.0 * tpqn, 38, 98);
+      pushDrum(barStart + 1.0 * tpqn, 39, 78); // Hand Clap
+      pushDrum(barStart + 1.75 * tpqn, 36, 88);
+      pushDrum(barStart + 2.5 * tpqn, 36, 98);
+      pushDrum(barStart + 3.0 * tpqn, 38, 102);
+      pushDrum(barStart + 3.0 * tpqn, 39, 80);
+      if (barIdx % 2 === 1) pushDrum(barStart + 2.5 * tpqn, 56, 72); // Cowbell
+    } else {
+      // 80s Yamaha pop-rock 8-beat groove
+      for (let s = 0; s < 8; s++) {
+        pushDrum(barStart + s * (tpqn / 2), s === 6 && isFill ? 46 : 42, s % 2 === 0 ? 84 : 64);
+      }
+      pushDrum(barStart + 0.0 * tpqn, 36, 106);
+      pushDrum(barStart + 1.0 * tpqn, 38, 96);
+      pushDrum(barStart + 2.0 * tpqn, 36, 96);
+      pushDrum(barStart + 2.5 * tpqn, 36, 88);
+      pushDrum(barStart + 3.0 * tpqn, 38, 100);
+    }
+    if (isFill) {
+      pushDrum(barStart + 3.25 * tpqn, 48, 90);
+      pushDrum(barStart + 3.5 * tpqn, 45, 94);
+      pushDrum(barStart + 3.75 * tpqn, 43, 98);
+    }
+  }
+  tracks.push(trkDrums);
+
   writeMidiFile(outPath, tpqn, tracks);
-  console.log(`Wrote ${path.relative(repoRoot, outPath)} (${tracks.length} tracks, ${bpm} BPM)`);
+  console.log(`Wrote ${path.relative(repoRoot, outPath)} (${tracks.length} tracks incl. CH 10 rhythm, ${bpm} BPM)`);
 }
 
 const pss170Rom = path.join(repoRoot, 'resources', 'pss170', 'xc194a0_31y0b61p.ic1');
@@ -332,6 +422,7 @@ if (fs.existsSync(pss480Rom)) {
     pans: [64, 48, 80, 64],
     volumes: [112, 86, 82, 88],
     pitchOffset: 24,
+    rhythmStyle: 'pop',
   });
 
   extractPss480Song(pss480Rom, path.join(repoRoot, 'public', 'midi', 'pss480-demo-2.mid'), {
@@ -348,5 +439,6 @@ if (fs.existsSync(pss480Rom)) {
     pans: [64, 44, 84, 64],
     volumes: [112, 88, 82, 96],
     pitchOffset: 24,
+    rhythmStyle: 'synthpop',
   });
 }
