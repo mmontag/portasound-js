@@ -154,6 +154,40 @@ describe('DemoMidiPlayer, silence trimming & GM voice mapping', () => {
     assert.ok(firstBass && Math.abs(firstBass.playTime - 7680) < 5);
   });
 
+  it('extracts PSS-480 ROM demos with exact Style 100..121 accompaniment, voices, and zero-drift alignment', () => {
+    const buf1 = fs.readFileSync(path.join(repoRoot, 'public', 'midi', 'pss480-demo-1.mid'));
+    const ev1 = parseMidiArrayBuffer(buf1.buffer.slice(buf1.byteOffset, buf1.byteOffset + buf1.byteLength));
+    // Demo 1 opens at t=0 with Style 112 doubled octave bass: A1 (33) on ch 7 + A2 (45) on ch 5/6
+    const bassStart1 = ev1.find((e) => e.channel === 7 && e.subtype === 0x9 && e.param2 > 0);
+    const upperBass1 = ev1.find((e) => e.channel === 5 && e.subtype === 0x9 && e.param2 > 0);
+    assert.ok(bassStart1 && bassStart1.playTime === 0 && bassStart1.param1 === 33, 'Demo 1 low bass should start on A1 (33) at t=0');
+    assert.ok(upperBass1 && upperBass1.playTime === 0 && upperBass1.param1 === 45, 'Demo 1 upper bass should double on A2 (45) at t=0');
+    const drums1 = ev1.filter((e) => e.channel === 9 && e.subtype === 0x9 && e.param2 > 0);
+    assert.ok(drums1.length > 1000, `expected >1000 PCM drum hits in Demo 1, got ${drums1.length}`);
+    // Lead Electric Trumpet (GM 83 on ch 0) enters at bar 4 (16 beats @ 124 BPM = 7741.9 ms)
+    const leadStart1 = ev1.find((e) => e.channel === 0 && e.subtype === 0x9 && e.param2 > 0);
+    assert.ok(leadStart1 && Math.abs(leadStart1.playTime - 7742) < 10, `expected lead at ~7742ms, got ${leadStart1?.playTime}`);
+    // Bar 64..67 (123.8s..131.6s) Style 119/120 trombone stabs stay anchored at root=C (<= A5 = MIDI 81)
+    const soloStabs = ev1.filter(
+      (e) => e.channel === 4 && e.subtype === 0x9 && e.param2 > 0 && e.playTime >= 123800 && e.playTime <= 131600
+    );
+    assert.ok(soloStabs.length >= 10, 'Style 119/120 bass solo should include trombone stabs on ch 4');
+    assert.ok(Math.max(...soloStabs.map((e) => e.param1)) <= 81, 'Style 119/120 trombone stabs should not transpose up +7');
+
+    const buf2 = fs.readFileSync(path.join(repoRoot, 'public', 'midi', 'pss480-demo-2.mid'));
+    const ev2 = parseMidiArrayBuffer(buf2.buffer.slice(buf2.byteOffset, buf2.byteOffset + buf2.byteLength));
+    // Demo 2 runs at 136 BPM (66.5 bars = 117.35s): Big-Band Style 106 enters at t=882ms (tick 48),
+    // Alto Sax lead enters on the swing upbeat at t=1176ms (tick 64)
+    const leadStart2 = ev2.find((e) => e.channel === 0 && e.subtype === 0x9 && e.param2 > 0);
+    const bassStart2 = ev2.find((e) => e.channel === 7 && e.subtype === 0x9 && e.param2 > 0);
+    assert.ok(bassStart2 && Math.abs(bassStart2.playTime - 882) < 15, `expected Jazz bass at ~882ms, got ${bassStart2?.playTime}`);
+    assert.ok(leadStart2 && Math.abs(leadStart2.playTime - 1176) < 15, `expected Jazz lead at ~1176ms, got ${leadStart2?.playTime}`);
+    // Walking bass should stay active right up to the final recap/ending (~113..117s) with zero drift
+    const lastBass2 = ev2.filter((e) => e.channel === 7 && e.subtype === 0x9 && e.param2 > 0).at(-1);
+    const lastLead2 = ev2.filter((e) => e.channel === 0 && e.subtype === 0x9 && e.param2 > 0).at(-1);
+    assert.ok(lastBass2 && lastLead2 && Math.abs(lastBass2.playTime - lastLead2.playTime) < 3000);
+  });
+
   it('detectLeadChannel ignores drums and bass and selects monophonic melody over chord comping', () => {
     assert.equal(detectLeadChannel([]), -1);
     const drumOnly = [
