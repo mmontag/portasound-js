@@ -127,6 +127,33 @@ describe('DemoMidiPlayer, silence trimming & GM voice mapping', () => {
     assert.ok(findLeadingSilenceMs(polkaEvents, { filterDrums: true }) > 3000);
   });
 
+  it('aligns PSS-170/270 ROM demo voice changes and accompaniment to exact HD6301 bar boundaries', () => {
+    const buf = fs.readFileSync(path.join(repoRoot, 'public', 'midi', 'pss270-demo.mid'));
+    const events = parseMidiArrayBuffer(buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength));
+
+    // First mid-song Program Change on ch 0 must land cleanly between note 9 and note 10 (bar 2 beat 1 = 3.840s)
+    const ch0 = events.filter((e) => e.channel === 0 && (e.subtype === 0xc || (e.subtype === 0x9 && e.param2 > 0)));
+    let noteCount = 0;
+    let firstMidPcNoteCount = -1;
+    let firstMidPcTimeMs = -1;
+    for (const ev of ch0) {
+      if (ev.subtype === 0x9) {
+        noteCount++;
+      } else if (ev.subtype === 0xc && ev.playTime > 0 && firstMidPcNoteCount < 0) {
+        firstMidPcNoteCount = noteCount;
+        firstMidPcTimeMs = ev.playTime;
+      }
+    }
+    assert.equal(firstMidPcNoteCount, 9, 'first mid-song PC should occur after note 9 and before note 10');
+    assert.ok(Math.abs(firstMidPcTimeMs - 3840) < 5, `expected first PC at 3840ms, got ${firstMidPcTimeMs}ms`);
+
+    // Auto-Chord (ch 1) and Auto-Bass (ch 2) must enter together on exact bar 4 beat 1 (7.680s)
+    const firstChord = events.find((e) => e.channel === 1 && e.subtype === 0x9 && e.param2 > 0);
+    const firstBass = events.find((e) => e.channel === 2 && e.subtype === 0x9 && e.param2 > 0);
+    assert.ok(firstChord && Math.abs(firstChord.playTime - 7680) < 5);
+    assert.ok(firstBass && Math.abs(firstBass.playTime - 7680) < 5);
+  });
+
   it('detectLeadChannel ignores drums and bass and selects monophonic melody over chord comping', () => {
     assert.equal(detectLeadChannel([]), -1);
     const drumOnly = [
