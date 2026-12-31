@@ -8,9 +8,10 @@ import {
   parseMidiArrayBuffer,
   findLeadingSilenceMs,
   detectMultitimbral,
+  detectLeadChannel,
   DemoMidiPlayer,
 } from '../src/synth/DemoMidiPlayer.js';
-import { DEMO_SONGS } from '../src/synth/demoSongs.js';
+import { DEMO_SONGS, DEFAULT_DEMO_SONG_ID } from '../src/synth/demoSongs.js';
 import { mapGmToDsr2000Voice, mapGmToPss480Voice, mapGmToOpllVoice } from '../src/synth/gmVoiceMap.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -69,8 +70,10 @@ describe('DemoMidiPlayer, silence trimming & GM voice mapping', () => {
     player.stop();
   });
 
-  it('parses all 6 curated demo MIDI files cleanly and classifies multitimbral vs solo accurately', () => {
-    assert.equal(DEMO_SONGS.length, 6);
+  it('parses all 13 curated demo MIDI files cleanly and classifies multitimbral, leadChannel, and CH 10 rhythm tracks accurately', () => {
+    assert.equal(DEMO_SONGS.length, 13);
+    assert.equal(DEFAULT_DEMO_SONG_ID, 'portasound-bossa');
+
     for (const song of DEMO_SONGS) {
       const filePath = path.join(repoRoot, 'public', song.url.replace(/^\//, ''));
       const buf = fs.readFileSync(filePath);
@@ -79,7 +82,18 @@ describe('DemoMidiPlayer, silence trimming & GM voice mapping', () => {
       assert.ok(events.length > 200, `${song.id} should have >200 MIDI events`);
 
       const drumNotes = events.filter((e) => e.subtype === 0x9 && e.param2 > 0 && e.channel === 9);
-      assert.equal(drumNotes.length, 0, `${song.id} should have 0 drum notes`);
+      if (song.category === 'Keyboard Demos') {
+        assert.ok(drumNotes.length > 0, `${song.id} should include MIDI CH 10 rhythm track`);
+        // Verify DemoMidiPlayer drum filter drops every CH 10 event for the FM-only synth
+        for (const ev of drumNotes) {
+          assert.equal(
+            midiEventToBytes(ev, { filterDrums: true, allowProgramChange: true }),
+            null
+          );
+        }
+      } else {
+        assert.equal(drumNotes.length, 0, `${song.id} should have 0 drum notes`);
+      }
 
       const isMulti = detectMultitimbral(events);
       assert.equal(
@@ -87,6 +101,22 @@ describe('DemoMidiPlayer, silence trimming & GM voice mapping', () => {
         song.mode === 'multitimbral',
         `${song.id} expected mode=${song.mode}, detectMultitimbral=${isMulti}`
       );
+
+      if (song.mode === 'multitimbral') {
+        assert.ok(
+          Number.isInteger(song.leadChannel) && song.leadChannel >= 0 && song.leadChannel < 15 && song.leadChannel !== 9,
+          `${song.id} should declare a valid melodic leadChannel`
+        );
+        const leadNotes = events.filter(
+          (e) => e.subtype === 0x9 && e.param2 > 0 && (e.channel & 0x0f) === song.leadChannel
+        );
+        assert.ok(leadNotes.length >= 20, `${song.id} leadChannel ${song.leadChannel} should have playable melody notes`);
+        assert.equal(
+          detectLeadChannel(events),
+          song.leadChannel,
+          `${song.id} detectLeadChannel should match curated leadChannel ${song.leadChannel}`
+        );
+      }
     }
 
     // polkadot.mid has ~3.16s leading silence that findLeadingSilenceMs detects for trimming
@@ -95,6 +125,32 @@ describe('DemoMidiPlayer, silence trimming & GM voice mapping', () => {
       polkaBuf.buffer.slice(polkaBuf.byteOffset, polkaBuf.byteOffset + polkaBuf.byteLength)
     );
     assert.ok(findLeadingSilenceMs(polkaEvents, { filterDrums: true }) > 3000);
+  });
+
+  it('detectLeadChannel ignores drums and bass and selects monophonic melody over chord comping', () => {
+    assert.equal(detectLeadChannel([]), -1);
+    const drumOnly = [
+      { playTime: 0, subtype: 0x9, channel: 9, param1: 36, param2: 100 },
+      { playTime: 250, subtype: 0x9, channel: 9, param1: 38, param2: 100 },
+    ];
+    assert.equal(detectLeadChannel(drumOnly), -1);
+
+    // Ch 0: Bass (GM 33), Ch 1: Block-chord E.Piano (GM 4), Ch 2: Flute melody (GM 73), Ch 9: Drums
+    const synthEvents = [
+      { playTime: 0, subtype: 0xc, channel: 0, param1: 33 },
+      { playTime: 0, subtype: 0xc, channel: 1, param1: 4 },
+      { playTime: 0, subtype: 0xc, channel: 2, param1: 73 },
+    ];
+    for (let i = 0; i < 12; i++) {
+      const t = i * 250;
+      synthEvents.push({ playTime: t, subtype: 0x9, channel: 0, param1: 40 + (i % 5), param2: 96 });
+      synthEvents.push({ playTime: t, subtype: 0x9, channel: 1, param1: 60, param2: 72 });
+      synthEvents.push({ playTime: t, subtype: 0x9, channel: 1, param1: 64, param2: 72 });
+      synthEvents.push({ playTime: t, subtype: 0x9, channel: 1, param1: 67, param2: 72 });
+      synthEvents.push({ playTime: t, subtype: 0x9, channel: 2, param1: 74 + (i % 7), param2: 108 });
+      synthEvents.push({ playTime: t, subtype: 0x9, channel: 9, param1: 36, param2: 100 });
+    }
+    assert.equal(detectLeadChannel(synthEvents), 2);
   });
 
   it('maps all 128 General MIDI programs to valid DSR-2000 (0..39) and PSS-480 (0..99) ROM voices', () => {

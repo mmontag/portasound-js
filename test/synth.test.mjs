@@ -290,6 +290,24 @@ describe('Built-in ymfm WASM Synth (OPU YM3420 & OPZ YM2414)', () => {
     const opuMix = renderStereo(mod, 4800);
     assert.ok(rms(opuMix.left, 480) > 0.05, 'OPU multitimbral ROM voices should produce audible mix');
 
+    // Overriding lead channel (ch 0) to live patch (-1) switches ch 0 to live editor while ch 1 stays on ROM
+    mod._synth_panic();
+    mod._synth_set_chip(2); // OPLL
+    loadPatch(mod, PSS270_FACTORY_PRESETS[2].values); // 02 Honky-Tonk Piano (dual-layer = 2 slots/note)
+    mod._synth_program_change(0, 4, 0); // ROM Electric Piano (1 slot)
+    mod._synth_program_change(1, 6, 0); // ROM Bass (1 slot)
+    mod._synth_note_on(0, 64, 110);
+    mod._synth_note_on(1, 40, 110);
+    assert.equal(mod._synth_get_active_voices(), 2, 'ROM lead + ROM bass use 1 slot each');
+
+    mod._synth_panic();
+    mod._synth_program_change(0, -1, 0); // Override lead ch 0 with live dual-layer editor patch
+    mod._synth_note_on(0, 64, 110);
+    mod._synth_note_on(1, 40, 110);
+    assert.equal(mod._synth_get_active_voices(), 3, 'Overridden lead ch 0 uses 2 dual-layer slots while ch 1 stays 1 ROM slot');
+    const overrideMix = renderStereo(mod, 4800);
+    assert.ok(rms(overrideMix.left, 480) > 0.05, 'Lead override mix should be audible');
+
     mod._synth_reset_programs();
     mod._synth_panic();
     assert.equal(mod._synth_get_active_voices(), 0);
