@@ -428,26 +428,114 @@ function extractPss270Demo(romPath, outPath) {
 
 // ============================================================================
 // 2. Yamaha PSS-480 / PSS-580 Built-in Demo Songs
-//    Decoded from XE418C0-077.IC4 ROM:
-//      - Main Demo (0xDB7C..0xE79A + 5th Accomp Track 0xE79B..0xE88F):
-//        Iconic 125 BPM J-Fusion demo (tpqn=24, pitchOffset=+36, 72 bars = 2:18)
-//      - Demo 2 / 6/8 Jazz-Pop (0xCCBA..0xDA6B + 5th Accomp Track 0xDA6C..0xDB7B):
-//        6/8 FM jazz-pop arrangement (tpqn=32, 112 BPM, pitchOffset=+24)
+//    Decoded from XE418C0-077.IC4 ROM (W65C02 firmware + Bank 3 voices + Bank 4..13 Styles):
+//    - Sequencer ($AA60..$AAB6, $A8AB..$AA17):
+//        0x00..0x3F: Note Off ((b & 0x3F) + 36)
+//        0x40..0x7F: Note On  ((b & 0x3F) + 36)
+//        0x80..0xBF: Delta wait ((b & 0x3F) + 1)
+//        0xE0..0xEF: CC flags (bit0=CC1 Vibrato, bit1=CC64 Sustain, bit3=CC65 Portamento)
+//        0xFE <v>:   Voice select (0..99 into Bank 3 0x0EACB 32-byte FM voice table)
+//        0xFF:       End of track
+//    - Style Bank (0x10010 32-bit pointer table -> Styles 0..121):
+//        Styles 100..110 (0x64..0x6E): Dedicated Big-Band Jazz Demo styles (0xCCBA..0xDB7B)
+//        Styles 111..121 (0x6F..0x79): Dedicated Main J-Fusion Demo styles (0xDB7C..0xE88F)
+//        Fixed layout per style:
+//          +0x000..+0x044 (69B): Header (+1..+5 ROM voices, +0x0B..+0x0F vols, +0x42 tempo, +0x43 swing, +0x44 nDrums)
+//          +0x045..+0x2E4 (4 x 168B): 4 melodic accomp tracks (5 sections x 32B + 8B each)
+//          +0x2E5..+0x338 (84B): Arp/gate track
+//          +0x339..end (nDrums x 31B): PCM drum bitmaps (2 bits per 16th-note, 4 sections x 4B at +10..+25)
 // ============================================================================
-const PSS480_CHORD_INTERVALS = {
-  0: [0, 4, 7],       // Major
-  1: [0, 3, 7],       // Minor
-  2: [0, 4, 7, 10],   // Dom7
-  3: [0, 3, 7, 10],   // Min7
-  4: [0, 4, 7, 11],   // Maj7
-  5: [0, 5, 7],       // Sus4
-  6: [0, 3, 6, 10],   // m7b5
-  7: [0, 4, 7, 10],   // 7th
-  8: [0, 4, 8],       // Aug
-  9: [0, 3, 6, 9],    // Dim7
+
+// Exact 14/14-byte-matched PSS-480 ROM voice (0x0EACB) -> GM program + concert-pitch octave trim.
+// GM programs chosen to round-trip back to the exact PSS-480/780 ROM voice via src/synth/gmVoiceMap.js.
+const PSS480_ROM_VOICE_TO_GM = {
+  0:  { gm: 62,  octShift: 0 },   // 78 Synth Brass
+  3:  { gm: 0,   octShift: 0 },   // 00 Piano 1
+  5:  { gm: 4,   octShift: 0 },   // 02 Electric Piano 1
+  6:  { gm: 8,   octShift: 0 },   // 18 Celesta
+  12: { gm: 26,  octShift: 0 },   // 52 Jazz Guitar
+  13: { gm: 30,  octShift: -12 }, // 53 Rock Guitar 1 (modM=0 -> PSS480_TRANSPOSE=+12)
+  14: { gm: 32,  octShift: 0 },   // 63 Wood Bass 1
+  15: { gm: 56,  octShift: 0 },   // 22 Trumpet
+  16: { gm: 57,  octShift: -12 }, // 28 Trombone (carM=0 -> PSS480_TRANSPOSE=+12)
+  19: { gm: 71,  octShift: 0 },   // 34 Clarinet
+  26: { gm: 11,  octShift: 0 },   // 05 Toy Piano / Vibraphone
+  32: { gm: 9,   octShift: 12 },  // 88 Glockenspiel (carM=2 -> PSS480_TRANSPOSE=-12)
+  45: { gm: 66,  octShift: -12 }, // 33 Tenor Sax (modM=0 -> PSS480_TRANSPOSE=+12)
+  58: { gm: 38,  octShift: 0 },   // 79 Synth Bass
+  68: { gm: 29,  octShift: 0 },   // 54 Rock Guitar 2
+  69: { gm: 31,  octShift: 0 },   // 57 Tremolo Guitar
+  75: { gm: 104, octShift: 0 },   // 70 Sitar
+  81: { gm: 35,  octShift: 0 },   // 64 Wood Bass 2
+  82: { gm: 83,  octShift: 0 },   // 25 Electric Trumpet
+  85: { gm: 65,  octShift: -12 }, // 32 Alto Sax (sub-octave modM=0 -> written +12 in Jazz Demo)
 };
 
-function decodePss480Tracks(rom, { name, bpm, tpqn, trackRanges, voiceMap, defaultPrograms, pans, volumes, pitchOffset }) {
+// PSS-480 PCM drum ID (low 6 bits of tr[0]) -> GM Channel 10 note
+const PSS480_DRUM_ID_TO_GM = {
+  0x0d: 36, // Bass Drum (Kick)
+  0x12: 45, // Mid Tom
+  0x13: 44, // Pedal Hi-Hat / Low Tom (0x53 in Jazz = Pedal HH)
+  0x14: 38, // Snare Drum (0x54)
+  0x15: 48, // High Tom / Hand Clap (0x55)
+  0x19: 42, // Closed Hi-Hat
+  0x1b: 46, // Open Hi-Hat
+  0x1c: 49, // Crash Cymbal
+  0x1f: 51, // Ride Cymbal (Jazz swing ride)
+};
+
+function getPss480Style(rom, styleIdx) {
+  const ptrOff = 0x10010 + styleIdx * 4;
+  const a0 = rom[ptrOff] | (rom[ptrOff + 1] << 8) | (rom[ptrOff + 2] << 16) | (rom[ptrOff + 3] << 24);
+  const nextOff = 0x10010 + (styleIdx + 1) * 4;
+  let a1 = rom[nextOff] | (rom[nextOff + 1] << 8) | (rom[nextOff + 2] << 16) | (rom[nextOff + 3] << 24);
+  if (a1 === 0xffffffff || a1 <= a0 || a1 > rom.length) a1 = Math.min(rom.length, a0 + 980);
+  const buf = rom.slice(a0, a1);
+  if (buf.length < 0x339) return null;
+  const nDrums = buf[0x44];
+  const drumStart = buf.length - nDrums * 31;
+  return {
+    buf,
+    voices: [buf[1], buf[2], buf[3], buf[4], buf[5]],
+    vols: [buf[0x0b], buf[0x0c], buf[0x0d], buf[0x0e], buf[0x0f]],
+    tempo: buf[0x42],
+    swing: buf[0x43],
+    nDrums,
+    drumStart,
+  };
+}
+
+// Transpose a style template note (written in C major) to the active chord (root 0..11, type 0..9)
+function transposeStyleNote(rawNote, root, type, isBass = false, romVoice = 0) {
+  let note = rawNote & 0x7f;
+  const pc = note % 12;
+  // Adjust major scale degrees (E, G, B) to match chord quality
+  if (type === 1 || type === 3) {
+    if (pc === 4) note -= 1; // Major 3rd -> Minor 3rd
+    if (type === 3 && pc === 11) note -= 1; // Maj7 -> m7
+  } else if (type === 2 || type === 7) {
+    if (pc === 11) note -= 1; // Maj7 -> Dom7
+  } else if (type === 6) {
+    if (pc === 4 || pc === 7 || pc === 11) note -= 1; // m7b5
+  } else if (type === 9) {
+    if (pc === 4 || pc === 7) note -= 1;
+    if (pc === 11) note -= 2; // Dim7
+  }
+
+  // Classic Yamaha PSS-480 Auto-Accompaniment root window (G..F# centered on C):
+  // roots G (7) through B (11) fold down by -12 so bass (T3) stays in G1..F#2 and upper
+  // accompaniment layers (T0..T2) stay octave-locked to T3 without jumping up a fifth/sixth.
+  let r = root % 12;
+  if (r >= 7) r -= 12;
+  note += r;
+
+  const vInfo = PSS480_ROM_VOICE_TO_GM[romVoice];
+  if (vInfo && vInfo.octShift) note += vInfo.octShift;
+  return Math.min(Math.max(note, 28), 104);
+}
+
+// Decode the 4 foreground sequencer tracks using exact W65C02 $AA60/$A8AB/$A977 semantics
+function decodePss480SequencerTracks(rom, { name, bpm, tpqn, trackRanges, pans, volumes }) {
   const tracks = [];
   let maxTick = 0;
 
@@ -456,38 +544,49 @@ function decodePss480Tracks(rom, { name, bpm, tpqn, trackRanges, voiceMap, defau
     const evs = [
       trackNameEvent(`${name} Track ${ch + 1}`),
       ...(ch === 0 ? [tempoEvent(bpm)] : []),
-      { tick: 0, bytes: [0xc0 | ch, defaultPrograms[ch]] },
       { tick: 0, bytes: [0xb0 | ch, 7, volumes[ch]] },
       { tick: 0, bytes: [0xb0 | ch, 10, pans[ch]] },
     ];
 
     let pos = start;
     let tick = 0;
-    const held = new Set();
+    let curVoice = -1;
+    const heldMap = new Map(); // rawNote -> emittedMidiNote
 
     while (pos < end) {
       const b = rom[pos++];
       if (b === 0xfe) {
         const vIdx = rom[pos++];
-        if (tick > 0) {
-          const gm = voiceMap[vIdx] ?? defaultPrograms[ch];
-          evs.push({ tick, bytes: [0xc0 | ch, gm] });
-        }
+        curVoice = vIdx;
+        const vInfo = PSS480_ROM_VOICE_TO_GM[vIdx] || { gm: 4, octShift: 0 };
+        evs.push({ tick, bytes: [0xc0 | ch, vInfo.gm] });
+      } else if (b >= 0xe0 && b <= 0xef) {
+        // Exact $A977 expression flags: bit0=CC1 Vibrato, bit1=CC64 Sustain, bit3=CC65 Portamento
+        evs.push({ tick, bytes: [0xb0 | ch, 1, (b & 0x01) ? 127 : 0] });
+        evs.push({ tick, bytes: [0xb0 | ch, 64, (b & 0x02) ? 127 : 0] });
       } else if (b >= 0x80 && b <= 0xbf) {
         tick += (b & 0x3f) + 1;
       } else if (b >= 0x40 && b <= 0x7f) {
-        const note = Math.min(Math.max((b & 0x3f) + pitchOffset, 24), 108);
-        held.add(note);
-        evs.push({ tick, bytes: [0x90 | ch, note, ch === 0 ? 104 : 84] });
+        const raw = b & 0x3f;
+        const vInfo = PSS480_ROM_VOICE_TO_GM[curVoice] || { gm: 4, octShift: 0 };
+        const midi = Math.min(Math.max(raw + 36 + vInfo.octShift, 24), 108);
+        if (heldMap.has(raw)) {
+          evs.push({ tick, bytes: [0x80 | ch, heldMap.get(raw), 0] });
+        }
+        heldMap.set(raw, midi);
+        evs.push({ tick, bytes: [0x90 | ch, midi, ch === 0 ? 108 : 88] });
       } else if (b < 0x40) {
-        const note = Math.min(Math.max((b & 0x3f) + pitchOffset, 24), 108);
-        held.delete(note);
-        evs.push({ tick, bytes: [0x80 | ch, note, 0] });
+        const raw = b & 0x3f;
+        const prev = heldMap.get(raw);
+        if (prev !== undefined) {
+          heldMap.delete(raw);
+          evs.push({ tick, bytes: [0x80 | ch, prev, 0] });
+        }
       }
     }
 
-    for (const note of held) {
-      evs.push({ tick, bytes: [0x80 | ch, note, 0] });
+    for (const midi of heldMap.values()) {
+      evs.push({ tick, bytes: [0x80 | ch, midi, 0] });
     }
     if (tick > maxTick) maxTick = tick;
     tracks.push(evs);
@@ -495,25 +594,197 @@ function decodePss480Tracks(rom, { name, bpm, tpqn, trackRanges, voiceMap, defau
   return { tracks, maxTick };
 }
 
-// Decode PSS-480 Main Demo (0xDB7C..0xE88F) – iconic 125 BPM J-Fusion demo
+// Decode exact PSS-480 5th auto-accompaniment track bytecode (0xE79B / 0xDA6C).
+// Each 2-byte pair (a, b):
+//   - prev pair's bit 7 (b & 0x80) selects whether THIS pair's `a` is a COMMAND (1) or CHORD (0).
+//     Control bytes 0xC0..0xDF are always commands (chord roots are 0..11).
+//   - b & 0x7F encodes the next event's position relative to the current bar:
+//       dbars = (b & 0x78) >> 3  (bars to advance: 0x08=+1 bar, 0x10=+2 bars)
+//       nbeat = (b & 0x07)       (beat within bar: 0x02=beat 2 / half-bar)
+function parsePss480AccompTrack(rom, start, end, { startTick = 0, barTicks = 96, defaultRoot = 0, defaultType = 0 }) {
+  const timeline = [];
+  const beatTicks = barTicks / 4;
+  let bar = 0;
+  let beat = 0;
+  let curStyle = rom[start];
+  let curRoot = defaultRoot;
+  let curType = defaultType;
+  let curCtl = 0xc0;
+  let isCmd = (rom[start + 5] & 0x80) !== 0;
+
+  for (let i = start + 6; i < end; i += 2) {
+    const a = rom[i];
+    const b = rom[i + 1];
+
+    if (isCmd || a >= 0xc0) {
+      if (a === 0xd0) break;
+      if (a >= 0xc0 && a <= 0xc4) curCtl = a;
+      else if (a <= 0x79) curStyle = a;
+      // 0x90..0x93 at t=0 are track-enable init flags (no-op for accompaniment)
+    } else {
+      const hi = (a >> 4) & 0x0f;
+      const lo = a & 0x0f;
+      if (hi < 12) {
+        curRoot = hi;
+        curType = lo;
+      }
+    }
+
+    const t0 = startTick + bar * barTicks + beat * beatTicks;
+    const dbars = (b & 0x78) >> 3;
+    const nbeat = b & 0x07;
+    if (dbars > 0) {
+      bar += dbars;
+      beat = nbeat;
+    } else if (nbeat > 0) {
+      beat = nbeat;
+    }
+    const t1 = startTick + bar * barTicks + beat * beatTicks;
+    if (t1 > t0) {
+      timeline.push({ tick: t0, dur: t1 - t0, styleIdx: curStyle, root: curRoot, type: curType, ctl: curCtl });
+    }
+    isCmd = (b & 0x80) !== 0;
+  }
+
+  const endTick = startTick + bar * barTicks + beat * beatTicks;
+  return { timeline, endTick };
+}
+
+// Sub-beat tick offsets within a 24-tick quarter note for 8 steps/beat (32 steps/bar).
+// Straight styles use exact 3-tick 32nds; swing styles (sw=1) align step 2 -> 8 and step 5 -> 16
+// to match the 2:1 jazz triplet swing of the sequencer melody (0 / 8 / 16 mod 24).
+const SWING_SUB_TICKS = [0, 4, 8, 12, 14, 16, 20, 22];
+
+// Render real PSS-480 ROM Auto-Accompaniment Style tracks (4 melodic + CH 10 PCM drums)
+// driven by a decoded 5th-track timeline: [{ tick, dur, styleIdx, root, type, ctl }, ...]
+function renderPss480StyleAccompaniment(rom, timeline, { totalTicks, firstBarTick = 0, barTicks = 96, name, accompVols = [72, 74, 72, 98] }) {
+  // Channels 4, 5, 6 = Style T0, T1, T2 (chords / layered synth bass / big-band horns / plucks)
+  // Channel 7 = Style T3 (sub-bass / walking wood bass)
+  // Channel 9 = CH 10 PCM Drums
+  const accompChs = [4, 5, 6, 7];
+  const accompNames = ['Auto Track 1', 'Auto Track 2', 'Auto Track 3', 'Auto Bass'];
+  const accompPans = [50, 76, 44, 64];
+
+  const tracks = accompChs.map((ch, idx) => [
+    trackNameEvent(`${name} ${accompNames[idx]}`),
+    { tick: 0, bytes: [0xb0 | ch, 7, accompVols[idx]] },
+    { tick: 0, bytes: [0xb0 | ch, 10, accompPans[idx]] },
+  ]);
+  const trkDrums = [
+    trackNameEvent(`${name} PCM Rhythm`),
+    { tick: 0, bytes: [0xb9, 7, 100] },
+  ];
+
+  const lastGm = [-1, -1, -1, -1];
+  const heldNote = [null, null, null, null];
+
+  const releaseTrack = (idx, t) => {
+    if (heldNote[idx] !== null) {
+      tracks[idx].push({ tick: t, bytes: [0x80 | accompChs[idx], heldNote[idx], 0] });
+      heldNote[idx] = null;
+    }
+  };
+
+  function segAt(t) {
+    for (const s of timeline) {
+      if (t >= s.tick && t < s.tick + s.dur) return s;
+    }
+    return null;
+  }
+
+  // Map 0xC0..0xC4 control byte + bar parity -> Style section index (0..4)
+  function sectionFor(ctl, barIdx) {
+    if (ctl === 0xc1) return 2; // Fill 1
+    if (ctl === 0xc2) return 3; // Fill 2
+    if (ctl === 0xc4) return 4; // Break / Ending
+    return barIdx & 1;          // Main A (0) / Main B (1)
+  }
+
+  const beatTicks = barTicks / 4; // 24 ticks/beat
+
+  for (let barStart = firstBarTick, barIdx = 0; barStart < totalTicks; barStart += barTicks, barIdx++) {
+    for (let step = 0; step < 32; step++) {
+      const straightT = barStart + step * 3;
+      if (straightT >= totalTicks) break;
+      const seg = segAt(straightT);
+      if (!seg) continue;
+      const style = getPss480Style(rom, seg.styleIdx);
+      if (!style) continue;
+
+      const t = style.swing
+        ? barStart + (step >> 3) * beatTicks + SWING_SUB_TICKS[step & 7]
+        : straightT;
+      if (t >= totalTicks) break;
+
+      const sec = sectionFor(seg.ctl, barIdx);
+      const isDrumSoloStyle = seg.styleIdx === 0x6f;
+
+      // 4 Melodic Accompaniment Style Tracks (+0x45, +0xED, +0x195, +0x23D; 168B each, 32B per section)
+      if (!isDrumSoloStyle) {
+        const trackOffsets = [0x45, 0xed, 0x195, 0x23d];
+        for (let ti = 0; ti < 4; ti++) {
+          const romVoice = style.voices[ti];
+          const vInfo = PSS480_ROM_VOICE_TO_GM[romVoice] || { gm: ti === 3 ? 38 : 4, octShift: 0 };
+          if (lastGm[ti] !== vInfo.gm) {
+            releaseTrack(ti, t);
+            tracks[ti].push({ tick: t, bytes: [0xc0 | accompChs[ti], vInfo.gm] });
+            lastGm[ti] = vInfo.gm;
+          }
+
+          const byte = style.buf[trackOffsets[ti] + sec * 32 + (step & 31)];
+          if (byte === 0x7f || byte === 0xff) {
+            // No event (hold current note)
+          } else if (byte === 0x00) {
+            releaseTrack(ti, t);
+          } else {
+            const rawPitch = byte & 0x7f;
+            const accented = (byte & 0x80) !== 0;
+            const isBass = ti === 3 || (ti === 1 && style.voices[1] === 0x3a);
+            const midi = transposeStyleNote(rawPitch, seg.root, seg.type, isBass, romVoice);
+            releaseTrack(ti, t);
+            const vel = ti === 3 ? (accented ? 108 : 98) : isBass ? (accented ? 96 : 86) : (accented ? 82 : 70);
+            tracks[ti].push({ tick: t, bytes: [0x90 | accompChs[ti], midi, vel] });
+            heldNote[ti] = midi;
+          }
+        }
+      } else {
+        for (let ti = 0; ti < 4; ti++) releaseTrack(ti, t);
+      }
+
+      // Exact PCM Drum Bitmaps on CH 10 (16 steps per bar -> fires on even 32nd steps)
+      if ((step & 1) === 0) {
+        const s16 = step >> 1; // 0..15
+        const drumSec = Math.min(sec, 3); // 4 bars (16 bytes) at tr[10..25]
+        for (let di = 0; di < style.nDrums; di++) {
+          const base = style.drumStart + di * 31;
+          const rawId = style.buf[base];
+          if (rawId === 0 || rawId === 0xff || rawId === 0x7f) continue;
+          const gmDrum = PSS480_DRUM_ID_TO_GM[rawId & 0x3f];
+          if (!gmDrum) continue;
+          const patByte = style.buf[base + 10 + drumSec * 4 + (s16 >> 2)];
+          const bits = (patByte >> (6 - (s16 & 3) * 2)) & 0x03;
+          if (bits !== 0) {
+            const vel = bits === 3 ? 110 : bits === 2 ? 96 : 74;
+            trkDrums.push({ tick: t, bytes: [0x99, gmDrum, vel] });
+            trkDrums.push({ tick: Math.min(totalTicks, t + 6), bytes: [0x89, gmDrum, 0] });
+          }
+        }
+      }
+    }
+  }
+
+  for (let ti = 0; ti < 4; ti++) releaseTrack(ti, totalTicks);
+  return [...tracks, trkDrums];
+}
+
+// Decode PSS-480 Main Demo (0xDB7C..0xE88F) – iconic 124 BPM J-Fusion demo with Styles 111..121
 function extractPss480MainDemo(romPath, outPath) {
   const rom = fs.readFileSync(romPath);
   const tpqn = 24;
-  const bpm = 125;
+  const bpm = 124; // Matches pss480-demo-reference.mp3 (139.4s for 72 bars)
   const barTicks = tpqn * 4; // 96 ticks/bar
 
-  // Voice mapping verified directly against PSS-480/580/680 hardware recordings
-  const voiceMap = {
-    5: 7,   // Funky Clavi / Percussive FM E.Piano
-    6: 18,  // Jazz/Rock Organ harmony
-    13: 56, // Warm FM Brass / Trumpet Lead (matches PSS-480/680 soaring lead)
-    32: 61, // Brass Section lower harmony
-    45: 65, // Alto Sax upper harmony
-    75: 27, // Electric Guitar / FM Pluck ostinato
-    82: 62, // Synth Brass Fanfare
-  };
-
-  const { tracks } = decodePss480Tracks(rom, {
+  const { tracks } = decodePss480SequencerTracks(rom, {
     name: 'PSS-480 Demo',
     bpm,
     tpqn,
@@ -523,203 +794,39 @@ function extractPss480MainDemo(romPath, outPath) {
       [0xe291, 0xe562],
       [0xe563, 0xe79a],
     ],
-    voiceMap,
-    defaultPrograms: [62, 62, 61, 27],
     pans: [64, 46, 82, 74],
-    volumes: [108, 86, 82, 88],
-    pitchOffset: 36, // Verified via Goertzel FFT on hardware audio: C5(72)-G4(67)-E4(64)
+    volumes: [110, 88, 84, 88],
   });
 
-  // Decode 5th auto-accompaniment track (0xE79B..0xE88F): exact 72 bars (6912 ticks)
-  const waitTicks = (b) => {
-    if (b === 0x90) return 192; // 2 bars
-    if (b === 0x80) return 96;  // 1 bar
-    if (b === 0x88 || b === 0x08) return 48; // 1/2 bar
-    if (b === 0x02) return 24;  // 1 beat
-    return 0;
-  };
+  // Exact 5th auto-accompaniment track (0xE79B..0xE88F, 72 bars = 6912 ticks)
+  const { timeline, endTick } = parsePss480AccompTrack(rom, 0xe79b, 0xe88f, {
+    startTick: 0,
+    barTicks,
+    defaultRoot: 9, // A
+    defaultType: 3, // Am7
+  });
 
-  const accompTimeline = []; // { tick, root, type, ctl, drumSolo }
-  let tick = 0;
-  let curRoot = 9; // A (opens on 4-bar driving A bass+drum groove!)
-  let curType = 3; // Am7
-  let curCtl = 0xc0;
-  let drumSolo = false;
+  const accompTracks = renderPss480StyleAccompaniment(rom, timeline, {
+    totalTicks: endTick,
+    firstBarTick: 0,
+    barTicks,
+    name: 'PSS-480 Demo',
+  });
 
-  for (let i = 0xe79b + 6; i < 0xe88f; i += 2) {
-    const a = rom[i];
-    const b = rom[i + 1];
-    if (a === 0xd0) break;
-
-    if (a === 0x6f) {
-      drumSolo = true;
-    } else if (a >= 0xc0 && a <= 0xc4) {
-      curCtl = a;
-    } else if (
-      // Style/pattern opcodes (0x71, 0x72, 0x75, 0x76, 0x78, 0x79, or any 0x7x with wait=0) keep current chord root
-      !(a === 0x71 || a === 0x72 || a === 0x75 || a === 0x76 || a === 0x78 || a === 0x79 || (b === 0x00 && a >= 0x70 && a <= 0x7f))
-    ) {
-      // Chord event (high nibble = root 0..11, low nibble = chord quality)
-      const hi = (a >> 4) & 0x0f;
-      const lo = a & 0x0f;
-      if (hi < 12) {
-        curRoot = hi;
-        curType = lo;
-      }
-    }
-
-    const w = waitTicks(b);
-    if (w > 0) {
-      accompTimeline.push({ tick, dur: w, root: curRoot, type: curType, ctl: curCtl, drumSolo });
-      tick += w;
-    }
-  }
-  const totalTicks = tick; // 6912 ticks (72 bars)
-
-  // Channel 4: Iconic driving 80s Yamaha Synth/Slap Bassline (starts at tick 0!)
-  const trkBass = [
-    trackNameEvent('PSS-480 Auto Bass'),
-    { tick: 0, bytes: [0xc4, 38] }, // Synth Bass 1
-    { tick: 0, bytes: [0xb4, 7, 106] },
-    { tick: 0, bytes: [0xb4, 10, 64] },
-  ];
-
-  // Channel 5: Syncopated FM Auto-Accompaniment Comping Chords (enters at bar 5 / tick 384)
-  const trkComp = [
-    trackNameEvent('PSS-480 Auto Chord'),
-    { tick: 0, bytes: [0xc5, 4] }, // Electric Piano 1
-    { tick: 0, bytes: [0xb5, 7, 54] },
-    { tick: 0, bytes: [0xb5, 10, 48] },
-  ];
-
-  // Channel 10 (ch 9): PCM Rhythm Track synced to 0xC0..0xC4 and 0x6F drum solo
-  const trkDrums = [
-    trackNameEvent('PSS-480 Rhythm'),
-    { tick: 0, bytes: [0xb9, 7, 100] },
-  ];
-  const pushDrum = (t, note, vel) => {
-    const ts = Math.round(t);
-    if (ts < 0 || ts >= totalTicks) return;
-    trkDrums.push({ tick: ts, bytes: [0x99, note, vel] });
-    trkDrums.push({ tick: Math.min(totalTicks, ts + 6), bytes: [0x89, note, 0] });
-  };
-  const pushNote = (trk, ch, start, dur, note, vel) => {
-    const t0 = Math.round(start);
-    const t1 = Math.min(totalTicks, Math.max(t0 + 4, Math.round(start + dur)));
-    if (t0 >= totalTicks) return;
-    trk.push({ tick: t0, bytes: [0x90 | ch, note, vel] });
-    trk.push({ tick: t1, bytes: [0x80 | ch, note, 0] });
-  };
-
-  function stateAt(t) {
-    for (const seg of accompTimeline) {
-      if (t >= seg.tick && t < seg.tick + seg.dur) return seg;
-    }
-    return accompTimeline[accompTimeline.length - 1];
-  }
-
-  for (let barStart = 0, barIdx = 0; barStart < totalTicks; barStart += barTicks, barIdx++) {
-    const seg = stateAt(barStart);
-    const isIntro = barIdx < 4;
-    const isFill = seg.ctl === 0xc1 || seg.ctl === 0xc2;
-
-    // PCM Drum groove on CH 10 (matches hardware build-up intro, fills, and 3-bar drum break!)
-    if (seg.drumSolo) {
-      // 3-bar drum solo break at 2:16..2:21 (bars 69..71)
-      pushDrum(barStart + 0, 36, 110);
-      pushDrum(barStart + 12, 48, 94);
-      pushDrum(barStart + 24, 38, 106);
-      pushDrum(barStart + 36, 45, 96);
-      pushDrum(barStart + 48, 36, 104);
-      pushDrum(barStart + 54, 38, 92);
-      pushDrum(barStart + 60, 43, 98);
-      pushDrum(barStart + 72, 38, 110);
-      pushDrum(barStart + 84, 48, 96);
-      pushDrum(barStart + 90, 43, 102);
-      continue;
-    }
-
-    if (barIdx === 4 || (barIdx > 4 && barIdx % 8 === 4)) pushDrum(barStart, 49, 94);
-    for (let s = 0; s < 8; s++) {
-      if (barIdx === 0 && s % 2 === 1) continue; // Intro bar 1 sparse hi-hat
-      pushDrum(barStart + s * 12, s === 7 && isFill ? 46 : 42, s % 2 === 0 ? 86 : 64);
-    }
-    pushDrum(barStart + 0, 36, 110);
-    if (barIdx >= 1) {
-      pushDrum(barStart + 24, 38, 100);
-      pushDrum(barStart + 72, 38, 104);
-    }
-    pushDrum(barStart + 42, 36, 92);
-    pushDrum(barStart + 60, 36, 100);
-    if (barIdx >= 2) {
-      pushDrum(barStart + 24, 39, 76); // Hand clap
-      pushDrum(barStart + 72, 39, 78);
-    }
-    if (isFill || barIdx === 3) {
-      pushDrum(barStart + 78, 48, 92);
-      pushDrum(barStart + 84, 45, 96);
-      pushDrum(barStart + 90, 43, 100);
-    }
-
-    // Driving 16th-note funky octave synth bass (per half-bar so 2-beat chord changes lock tight!)
-    for (let half = 0; half < 2; half++) {
-      const hStart = barStart + half * 48;
-      const hSeg = stateAt(hStart);
-      if (hSeg.drumSolo) continue;
-      let rootNote = 36 + hSeg.root; // C2..B2
-      if (rootNote > 45) rootNote -= 12; // Keep A2(45) and below punchy, e.g. A1(33)..A2(45)
-      if (rootNote < 36) rootNote += 12;
-      const octNote = rootNote + 12;
-      const fifthNote = rootNote + 7;
-
-      // Iconic PSS-480 driving synth-bass pulse: root - oct - root - fifth/oct syncopation
-      pushNote(trkBass, 4, hStart + 0, 9, rootNote, 108);
-      pushNote(trkBass, 4, hStart + 12, 8, octNote, 90);
-      pushNote(trkBass, 4, hStart + 18, 9, rootNote, 96);
-      pushNote(trkBass, 4, hStart + 30, 8, fifthNote, 92);
-      pushNote(trkBass, 4, hStart + 36, 9, half === 1 ? octNote : rootNote, 100);
-
-      // Subtle syncopated E.Piano auto-chord comping (enters after 4-bar solo bass+drum intro)
-      if (!isIntro) {
-        const ivs = PSS480_CHORD_INTERVALS[hSeg.type] || PSS480_CHORD_INTERVALS[0];
-        const compHits = [
-          { off: 0, dur: 14, vel: 64 },
-          { off: 18, dur: 12, vel: 56 },
-          { off: 36, dur: 10, vel: 60 },
-        ];
-        for (const hit of compHits) {
-          for (const iv of ivs) {
-            let p = 48 + ((hSeg.root + iv) % 12);
-            if (p < 50) p += 12;
-            pushNote(trkComp, 5, hStart + hit.off, hit.dur, p, hit.vel);
-          }
-        }
-      }
-    }
-  }
-
-  writeMidiFile(outPath, tpqn, [...tracks, trkBass, trkComp, trkDrums]);
+  writeMidiFile(outPath, tpqn, [...tracks, ...accompTracks]);
   console.log(
-    `Wrote ${path.relative(repoRoot, outPath)} (${tracks.length + 3} tracks incl. decoded bass/comp/CH10, ${bpm} BPM, ${(totalTicks / tpqn / bpm * 60).toFixed(1)}s)`
+    `Wrote ${path.relative(repoRoot, outPath)} (${tracks.length + accompTracks.length} tracks incl. Styles 111..121 + PCM CH10, ${bpm} BPM, ${(endTick / tpqn / bpm * 60).toFixed(1)}s)`
   );
 }
 
-// Decode PSS-480 Secondary 6/8 Jazz-Pop Demo (0xCCBA..0xDB7B)
+// Decode PSS-480 Big-Band Jazz Demo (0xCCBA..0xDB7B) – 136 BPM Swing with Styles 100..110
 function extractPss480JazzDemo(romPath, outPath) {
   const rom = fs.readFileSync(romPath);
-  const tpqn = 32;
-  const bpm = 112;
-  const barTicks = 96; // 6/8 compound duple bar (3 quarter-beats = 6 eighth-notes of 16 ticks)
+  const tpqn = 24; // Exact 24 tpqn (melody swing eighths sit at 0 / 8 / 16 mod 24)
+  const bpm = 136; // Exact tempo byte 0x88 = 136 from Styles 100..109
+  const barTicks = tpqn * 4; // 96 ticks/bar
 
-  const voiceMap = {
-    3: 5,   // Electric Piano 2
-    15: 6,  // Harpsichord 1
-    16: 7,  // Clavi / Harpsichord 2
-    19: 11, // Glass Celesta / Vibraphone
-    85: 62, // Lush Synth Brass Fanfare
-  };
-
-  const { tracks, maxTick } = decodePss480Tracks(rom, {
+  const { tracks, maxTick } = decodePss480SequencerTracks(rom, {
     name: 'PSS-480 Jazz Demo',
     bpm,
     tpqn,
@@ -729,87 +836,32 @@ function extractPss480JazzDemo(romPath, outPath) {
       [0xd4b0, 0xd795],
       [0xd796, 0xda6b],
     ],
-    voiceMap,
-    defaultPrograms: [62, 5, 6, 11],
-    pans: [64, 48, 80, 60],
+    pans: [64, 48, 80, 58],
     volumes: [108, 84, 80, 82],
-    pitchOffset: 24,
   });
 
-  // Decode 5th accompaniment track (0xDA6C..0xDB7B) aligned on 96-tick 6/8 bars
-  const trkBass = [
-    trackNameEvent('PSS-480 Jazz Bass'),
-    { tick: 0, bytes: [0xc4, 33] }, // Electric Bass
-    { tick: 0, bytes: [0xb4, 7, 94] },
-    { tick: 0, bytes: [0xb4, 10, 64] },
-  ];
-  const trkDrums = [
-    trackNameEvent('PSS-480 Jazz Rhythm'),
-    { tick: 0, bytes: [0xb9, 7, 90] },
-  ];
+  // Exact 5th auto-accompaniment track (0xDA6C..0xDB7B, Styles 100..110):
+  // Bar 0 (0x6E Style 110, 07:88) is the pickup bar [-48..48]; Bar 1 (Style 106) aligns to the
+  // opening Fmaj7 fanfare at t=48, F#m7b5 at t=816, Cmaj7 at t=1584, recap at t=4656, end at t=6384.
+  const { timeline, endTick } = parsePss480AccompTrack(rom, 0xda6c, 0xdb7c, {
+    startTick: -48,
+    barTicks,
+    defaultRoot: 0, // Style 106/107/108 encode literal Fmaj7 -> Abmaj7 -> Fmaj7 -> G7 at root=0
+    defaultType: 0,
+  });
 
-  const pushNote = (trk, ch, start, dur, note, vel) => {
-    const t0 = Math.round(start);
-    const t1 = Math.min(maxTick, Math.max(t0 + 4, Math.round(start + dur)));
-    if (t0 >= maxTick) return;
-    trk.push({ tick: t0, bytes: [0x90 | ch, note, vel] });
-    trk.push({ tick: t1, bytes: [0x80 | ch, note, 0] });
-  };
-  const pushDrum = (t, note, vel) => {
-    const ts = Math.round(t);
-    if (ts < 0 || ts >= maxTick) return;
-    trkDrums.push({ tick: ts, bytes: [0x99, note, vel] });
-    trkDrums.push({ tick: Math.min(maxTick, ts + 8), bytes: [0x89, note, 0] });
-  };
+  const totalTicks = Math.max(maxTick, endTick);
+  const accompTracks = renderPss480StyleAccompaniment(rom, timeline, {
+    totalTicks,
+    firstBarTick: 48,
+    barTicks,
+    name: 'PSS-480 Jazz Demo',
+    accompVols: [64, 64, 62, 96], // Balance big-band Trombone/Trumpet/Piano backing under Alto Sax lead
+  });
 
-  // Extract harmonic bass roots directly from lowest sounding pitch per 6/8 half-bar (48 ticks)
-  // so bass stays 100% locked to the lush 4-part FM harmony across all 66.5 bars
-  const t3Notes = [];
-  {
-    let pos = 0xd796;
-    let tk = 0;
-    while (pos < 0xda6b) {
-      const b = rom[pos++];
-      if (b === 0xfe) {
-        pos++;
-      } else if (b >= 0x80 && b <= 0xbf) {
-        tk += (b & 0x3f) + 1;
-      } else if (b >= 0x40 && b <= 0x7f) {
-        t3Notes.push({ tick: tk, pitch: (b & 0x3f) + 24 });
-      }
-    }
-  }
-
-  for (let barStart = 64, barIdx = 0; barStart < maxTick - 48; barStart += barTicks, barIdx++) {
-    // 6/8 jazz-pop drum groove on CH 10
-    for (let e = 0; e < 6; e++) {
-      pushDrum(barStart + e * 16, e === 0 && barIdx % 8 === 0 ? 49 : 42, e % 3 === 0 ? 82 : 58);
-    }
-    pushDrum(barStart + 0, 36, 98);
-    pushDrum(barStart + 32, 36, 82);
-    pushDrum(barStart + 48, 38, 92);
-    if (barIdx % 8 === 7) {
-      pushDrum(barStart + 64, 48, 86);
-      pushDrum(barStart + 80, 45, 92);
-    }
-
-    // Warm 6/8 bass enters at tick 816 when the E.Piano groove begins (leaving opening fanfare pure)
-    if (barStart < 800) continue;
-    for (let half = 0; half < 2; half++) {
-      const hStart = barStart + half * 48;
-      const nearby = t3Notes.find((n) => n.tick >= hStart - 16 && n.tick < hStart + 40);
-      if (!nearby) continue;
-      let bassPitch = nearby.pitch;
-      while (bassPitch > 48) bassPitch -= 12;
-      while (bassPitch < 33) bassPitch += 12;
-      pushNote(trkBass, 4, hStart, 28, bassPitch, 92);
-      pushNote(trkBass, 4, hStart + 32, 14, bassPitch + 7 <= 52 ? bassPitch + 7 : bassPitch - 5, 76);
-    }
-  }
-
-  writeMidiFile(outPath, tpqn, [...tracks, trkBass, trkDrums]);
+  writeMidiFile(outPath, tpqn, [...tracks, ...accompTracks]);
   console.log(
-    `Wrote ${path.relative(repoRoot, outPath)} (${tracks.length + 2} tracks incl. 6/8 bass/CH10, ${bpm} BPM, ${(maxTick / tpqn / bpm * 60).toFixed(1)}s)`
+    `Wrote ${path.relative(repoRoot, outPath)} (${tracks.length + accompTracks.length} tracks incl. Styles 100..110 + PCM CH10, ${bpm} BPM, ${(totalTicks / tpqn / bpm * 60).toFixed(1)}s)`
   );
 }
 
