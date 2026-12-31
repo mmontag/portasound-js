@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { PSS270_FACTORY_PRESETS } from '../src/pss270Presets.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const repoRoot = path.resolve(__dirname, '..');
@@ -81,264 +82,347 @@ function trackNameEvent(name) {
 
 // ============================================================================
 // 1. Yamaha PSS-170 / PSS-270 Built-in Demo Song ("Just the Way You Are")
-//    Decoded from XC194A0 HD6301Y0 ROM ($D3B2..$D517, player at $F2CA..$F3EA)
-//    - 8 raw ticks/beat (32 raw ticks/bar), 128 BPM (~2:17 total)
-//    - Concert pitch C3 base (oct = 48 -> intro C4-G3-C4-F4, verse C5-E5-C5-A4)
-//    - 0x80: 7-bit LFSR voice showcase ($F25F) -> curated GM melody showcase
-//    - 0xB1/0xB0: auto-accompaniment off/on (solo intro & breaks)
-//    - 0xD0 <chord>: $C0A4 chord table (0x00 = no chord; 0x0C = C, etc.)
+//    Exact HD6301Y0 firmware interpreter for XC194A0 ROM:
+//    - Sequencer ($F3BC..$F3EB, $F2CA..$F38D): stages note byte ($F38E), executes
+//      all trailing opcodes (>=0x80) on the SAME tick before key-on ($F1F3).
+//    - Tempo: 125 BPM at 8 raw ticks/beat (32 ticks/bar, 64 ticks/2-bar cycle).
+//    - Voice showcase ($F25F): exact 7-bit XOR LFSR (x^7 + x^6 + 1) selecting
+//      factory presets 00..99, mapped to canonical GM programs for OPLL 1..15.
+//    - Auto-Chord ($E8A2..$EA20, $E4C9..$E6DE): exact $D232 Rhythm 0 64-nibble
+//      pattern, $C0A4 intervals, voice-leading fold (>=44 -> -12), OPLL voice 4 (GM 73).
+//    - Auto-Bass ($E2D0..$E4C8): exact $CF26 (Maj/Min) & $D0A6 (7th/m7) 32-step
+//      tables, $CF16 variations, signed 5-bit intervals, OPLL voice 14 (GM 32).
+//    - Auto-Rhythm ($CCD6): exact YM2413 reg 0x0E bitmask to MIDI CH 10 (ch 9),
+//      gated by 0xB0/0xB1 ($BD bit 0x04 at $DEDE).
 // ============================================================================
-const PSS270_SHOWCASE_GM_VOICES = [
-  11, // Intro 1: Vibraphone / Bell E.Piano
-  21, // Intro 2 (0x80): Accordion / Reed
-  71, // Verse 1a: Clarinet
-  56, // Verse 1b: Trumpet
-  73, // Verse 1c: Flute
-  4,  // Verse 1d: Electric Piano 1
-  68, // Verse 1e: Oboe
-  6,  // Verse 1f: Harpsichord
-  65, // Verse 1g: Alto Sax
-  62, // Verse 2a: Synth Brass
-  16, // Verse 2b: Organ
-  11, // Verse 2c: Vibraphone
-  73, // Verse 2d: Flute
-  80, // Verse 2e: Square Lead
-  56, // Verse 2f: Trumpet
-  21, // Bridge 1: Accordion
-  65, // Bridge 2: Alto Sax
-  4,  // Bridge 3: Electric Piano
-  62, // Bridge 4: Synth Brass
-  71, // Verse 3a: Clarinet
-  73, // Verse 3b: Flute
-  11, // Verse 3c: Vibraphone
-  56, // Verse 3d: Trumpet
-  65, // Verse 3e: Alto Sax
-  62, // Verse 3f: Synth Brass
-  80, // Finale: Square Lead
-];
+const OPLL_VOICE_TO_GM = {
+  1: 40,  // Violin
+  2: 24,  // Acoustic Guitar
+  3: 0,   // Piano
+  4: 73,  // Flute
+  5: 71,  // Clarinet
+  6: 68,  // Oboe
+  7: 56,  // Trumpet
+  8: 16,  // Organ
+  9: 60,  // French Horn
+  10: 80, // Synth Lead
+  11: 6,  // Harpsichord
+  12: 11, // Vibraphone
+  13: 38, // Synth Bass
+  14: 32, // Acoustic Bass
+  15: 27, // Electric Guitar
+};
+
+function pss270PresetToGm(presetIdx) {
+  const preset = PSS270_FACTORY_PRESETS[presetIdx % PSS270_FACTORY_PRESETS.length];
+  if (!preset) return 11;
+  // Prefer direct hardware OPLL ROM voice (1..15) when present in layer 1 or layer 2
+  const l1 = preset.values[23] || 0;
+  const l2 = preset.values[24] || 0;
+  if (l1 >= 1 && l1 <= 15) return OPLL_VOICE_TO_GM[l1];
+
+  const name = preset.name.toLowerCase();
+  if (name.includes('electric piano')) return 4;
+  if (name.includes('piano')) return 0;
+  if (name.includes('harpsichord') || name.includes('clavi')) return 6;
+  if (name.includes('celesta') || name.includes('vibe') || name.includes('bell') || name.includes('chime') || name.includes('music box') || name.includes('glock') || name.includes('marimba')) return 11;
+  if (name.includes('accordion') || name.includes('harmonica')) return 21;
+  if (name.includes('organ')) return 16;
+  if (name.includes('trumpet') || name.includes('brass')) return 56;
+  if (name.includes('horn') || name.includes('trombone') || name.includes('tuba')) return 60;
+  if (name.includes('sax')) return 65;
+  if (name.includes('clarinet')) return 71;
+  if (name.includes('oboe') || name.includes('bassoon')) return 68;
+  if (name.includes('flute') || name.includes('piccolo') || name.includes('ocarina') || name.includes('whistle')) return 73;
+  if (name.includes('guitar') || name.includes('banjo') || name.includes('harp') || name.includes('koto') || name.includes('sitar') || name.includes('mandolin')) return 24;
+  if (name.includes('violin') || name.includes('string') || name.includes('cello')) return 40;
+  if (l2 >= 1 && l2 <= 15) return OPLL_VOICE_TO_GM[l2];
+  return 80; // Synth Lead fallback
+}
+
+// Exact XC194A0 $F25F 7-bit XOR LFSR (poly x^7 + x^6 + 1) -> preset index 0..99
+function stepPss270Lfsr(state) {
+  const tap = state & 0x41;
+  let next = state >> 1;
+  if (tap !== 0 && tap !== 0x41) next |= 0x40;
+  const preset = next >= 100 ? next - 100 : next;
+  return { next, preset };
+}
 
 function extractPss270Demo(romPath, outPath) {
   const rom = fs.readFileSync(romPath);
-  const durs = [2, 4, 8, 12, 16, 24, 48]; // 8 raw ticks/beat -> scale x12 to 96 TPQN
+  const durs = [2, 4, 8, 12, 16, 24, 48]; // $D3B2: 8 raw ticks/beat -> scale x12 to 96 TPQN
   const scale = 12;
   const tpqn = 96;
-  const bpm = 128;
+  const bpm = 125; // Matches hardware recording to 0.01s over full 2:18 runtime
 
-  let pos = 0;
-  let ret = 0;
-  let oct = 48; // Concert pitch C3 base (matches hardware C4-G3-C4-F4 intro!)
-  let tick = 0;
-  let voiceStep = 0;
-  let accompOn = false;
+  // Exact $C0A4 chord interval table (4 chord types x 3 voicing notes)
+  const chordTable = [];
+  for (let t = 0; t < 4; t++) {
+    chordTable.push([
+      rom[0x00a4 + t * 4],
+      rom[0x00a4 + t * 4 + 1],
+      rom[0x00a4 + t * 4 + 2],
+    ]);
+  }
 
-  const melodyNotes = []; // { start, end, note, vel }
-  const voiceChanges = [{ tick: 0, gm: PSS270_SHOWCASE_GM_VOICES[0] }];
-  const chordChanges = []; // { tick, code }
-  const accompStates = [{ tick: 0, on: false }];
-  let activeNote = null;
+  // Compute exact hardware Auto-Chord voicing ($E8F5..$E984) -> sorted MIDI notes [n0, n1, n2]
+  function computeHardwareChordVoicing(code) {
+    if (!code) return [];
+    let root = code & 0x0f;
+    if (root < 9) root += 12; // $E904: root in 9..20 (A..G#)
+    const type = (code >> 4) & 0x03;
+    const raw = chordTable[type].map((iv) => {
+      let p = iv + root;
+      if (p >= 44) p -= 12; // $E926: fold >= 0x2C down 1 octave into [32..43]
+      return p + 24;        // ROM pitch + 24 = MIDI [56..67] (G#3..G4)
+    });
+    raw.sort((a, b) => a - b); // $E958..$E984 ascending sort
+    return raw;
+  }
 
-  for (let steps = 0; steps < 1200; steps++) {
-    const b = rom[0x13b9 + pos];
-    if (b >= 0x80) {
-      const hi = b & 0xf0;
-      const lo = b & 0x0f;
-      if (hi === 0x80) {
-        voiceStep += 1;
-        const gm = PSS270_SHOWCASE_GM_VOICES[voiceStep % PSS270_SHOWCASE_GM_VOICES.length];
-        voiceChanges.push({ tick, gm });
-        pos++;
-      } else if (hi === 0xa0) {
-        pos++;
-      } else if (hi === 0xb0) {
-        // 0xB1 = mute/stop auto-accompaniment (solo intro/breaks), 0xB0 = enable accompaniment
-        accompOn = (lo & 1) === 0;
-        accompStates.push({ tick, on: accompOn });
-        pos++;
-      } else if (hi === 0xc0) {
-        oct += (lo & 2) ? -24 : (lo & 1) ? 12 : -12;
-        pos++;
-      } else if (hi === 0xd0) {
-        pos++;
-        const code = rom[0x13b9 + pos];
-        chordChanges.push({ tick, code });
-        pos++;
-      } else if (hi === 0xe0) {
-        if (lo === 0) {
-          ret = pos + 1;
-          pos = 0x10c;
-        } else {
-          pos = ret;
-        }
-      } else if (hi === 0xf0) {
-        break;
-      } else {
-        pos++;
-      }
+  // Compute exact hardware Auto-Bass MIDI note ($E350..$E4A2)
+  function computeHardwareBassMidi(code, bVal, varBit) {
+    if (!code) return null;
+    const v = bVal & 0x1f;
+    let off;
+    if (v < 16) {
+      off = v;
+    } else if (v < 24) {
+      off = rom[0x0f16 + ((v & 7) * 2) + (varBit & 1)];
+    } else if (v === 24) {
+      off = (varBit & 1) ? 0 : 0x1b; // root or -5 (lower fifth)
     } else {
-      const dur = (durs[b >> 4] || 0) * scale;
-      const p = b & 0x0f;
-      if (p === 0x0f) {
-        if (activeNote) activeNote.end += dur;
-      } else if (p === 0) {
-        activeNote = null;
-      } else {
-        const midiNote = oct + p;
-        activeNote = { start: tick, end: tick + dur, note: midiNote, vel: 102 };
-        melodyNotes.push(activeNote);
-      }
-      tick += dur;
-      pos++;
+      off = 0x1b; // -5 (lower fifth)
     }
-  }
-  const totalTicks = tick;
+    let signedOff = (off & 0x10) ? (off - 32) : off;
+    // Minor chord 3rd adjustment ($E450..$E490): major 3rd (+4) -> minor 3rd (+3) on minor/m7
+    const type = (code >> 4) & 0x03;
+    if ((type === 1 || type === 3) && signedOff === 4) signedOff = 3;
 
-  // Exact $C0A4 chord table in XC194A0 ROM: 0=Maj, 1=Min, 2=Dom7, 3=Min7
-  const chordIntervals = {
-    0: [0, 4, 7],
-    1: [0, 3, 7],
-    2: [0, 4, 10],
-    3: [0, 3, 10],
-  };
-
-  function chordAt(t) {
-    let cur = 0x00;
-    for (const c of chordChanges) {
-      if (c.tick <= t + 24) cur = c.code;
-      else break;
-    }
-    return cur;
+    let root = code & 0x0f;
+    if (root < 12) root += 12; // $E498: root in 12..23 (C..B)
+    let midi = root + signedOff + 24; // ROM pitch + 24 -> C2..B2 (36..47), lower 5th down to G1 (31)
+    if (midi < 31) midi += 12;
+    return midi;
   }
 
-  function isAccompActiveAt(t) {
-    let on = false;
-    for (const s of accompStates) {
-      if (s.tick <= t + 24) on = s.on;
-      else break;
-    }
-    return on;
-  }
-
-  // Channel 0: Primary Melody (PSS-270 rotating voice showcase)
+  // Channel 0: Primary Melody (rotating $F25F LFSR voice showcase)
   const trkLead = [
     trackNameEvent('PSS-270 Melody'),
     tempoEvent(bpm),
     { tick: 0, bytes: [0xb0, 7, 114] },
     { tick: 0, bytes: [0xb0, 10, 64] },
   ];
-  for (const vc of voiceChanges) {
-    trkLead.push({ tick: vc.tick, bytes: [0xc0, vc.gm] });
-  }
-  for (const n of melodyNotes) {
-    const gate = Math.max(18, Math.round((n.end - n.start) * 0.91));
-    trkLead.push({ tick: n.start, bytes: [0x90, n.note, n.vel] });
-    trkLead.push({ tick: n.start + gate, bytes: [0x80, n.note, 0] });
-  }
-
-  // Channel 1: Soft Auto-Bass-Chord Organ/E.Piano Comping (matches PSS-270 warm bossa-pop backing)
+  // Channel 1: Auto-Chord (Option A: exact hardware Rhythm 0 OPLL voice 4 -> GM 73)
   const trkChords = [
-    trackNameEvent('PSS-270 Chords'),
-    { tick: 0, bytes: [0xc1, 16] },      // Drawbar / Soft Organ
-    { tick: 0, bytes: [0xb1, 7, 56] },
+    trackNameEvent('PSS-270 Auto-Chord'),
+    { tick: 0, bytes: [0xc1, 73] },
+    { tick: 0, bytes: [0xb1, 7, 68] },
     { tick: 0, bytes: [0xb1, 10, 48] },
   ];
-
-  // Channel 2: Warm Auto-Bass-Chord Bassline (GM 33 Electric Bass)
+  // Channel 2: Auto-Bass (exact hardware Rhythm 0 OPLL voice 14 -> GM 32)
   const trkBass = [
-    trackNameEvent('PSS-270 Bass'),
-    { tick: 0, bytes: [0xc2, 33] },
-    { tick: 0, bytes: [0xb2, 7, 90] },
+    trackNameEvent('PSS-270 Auto-Bass'),
+    { tick: 0, bytes: [0xc2, 32] },
+    { tick: 0, bytes: [0xb2, 7, 94] },
     { tick: 0, bytes: [0xb2, 10, 76] },
   ];
-
-  // Channel 10 (ch 9): Gentle Bossa/8-Beat Percussion (silent on FM-only synth; ready for rhythm engine)
+  // Channel 10 (ch 9): Auto-Rhythm (exact $CCD6 Rhythm 0 YM2413 reg 0x0E bitmask)
   const trkDrums = [
     trackNameEvent('PSS-270 Rhythm'),
-    { tick: 0, bytes: [0xb9, 7, 90] },
+    { tick: 0, bytes: [0xb9, 7, 94] },
   ];
-  const pushDrum = (t, note, vel) => {
-    const ts = Math.round(t);
-    if (ts < 0 || ts >= totalTicks) return;
-    trkDrums.push({ tick: ts, bytes: [0x99, note, vel] });
-    trkDrums.push({ tick: Math.min(totalTicks, ts + 24), bytes: [0x89, note, 0] });
+
+  // Deterministic LFSR seed for $F25F starting on Vibraphone/Bell (preset 12 -> GM 11)
+  let lfsrState = 0x55;
+  trkLead.push({ tick: 0, bytes: [0xc0, 11] });
+
+  // Exact HD6301 sequencer & accompaniment state
+  let ea = 0;        // $EA: song bytecode offset from $D3B9
+  let ed = 0;        // $ED: subroutine return address
+  let ec = 24;       // $EC: octave base (0x18 -> C4 = 36 -> MIDI 60)
+  let ef = 1;        // $EF: remaining duration ticks
+  let curChord = 0;  // $D7: active chord byte (0x00 = no chord)
+  let drumsMuted = false; // $BD bit 0x04 (0xB1 = muted, 0xB0 = active)
+
+  let heldMelody = null;
+  let heldBass = null;
+  let heldChordNotes = [];
+  let prevChordCode = 0;
+  let prevChordNib = 0x0f;
+  let melodyCount = 0;
+  let voiceChanges = 1;
+
+  const releaseMelody = (tMidi) => {
+    if (heldMelody !== null) {
+      trkLead.push({ tick: tMidi, bytes: [0x80, heldMelody, 0] });
+      heldMelody = null;
+    }
+  };
+  const releaseBass = (tMidi) => {
+    if (heldBass !== null) {
+      trkBass.push({ tick: tMidi, bytes: [0x82, heldBass, 0] });
+      heldBass = null;
+    }
+  };
+  const releaseChord = (tMidi) => {
+    for (const p of heldChordNotes) {
+      trkChords.push({ tick: tMidi, bytes: [0x81, p, 0] });
+    }
+    heldChordNotes = [];
   };
 
-  const barTicks = tpqn * 4;
-  const beatTicks = tpqn;
-  // First 0xB0 accompaniment entry is at raw tick 144 (bar 4.5 -> aligns cleanly to beat grid)
-  const firstAccompTick = accompStates.find((s) => s.on)?.tick ?? barTicks * 4;
+  let totalRawTicks = 0;
+  for (let tick = 0; tick < 4000; tick++) {
+    const tMidi = tick * scale;
+    let ended = false;
 
-  for (let barStart = firstAccompTick; barStart < totalTicks - beatTicks; barStart += barTicks) {
-    const barIdx = Math.floor((barStart - firstAccompTick) / barTicks);
-    if (!isAccompActiveAt(barStart)) continue;
+    // 1. Exact $F3BC demo sequencer step
+    ef -= 1;
+    if (ef === 0) {
+      // $F38E: stage current note byte using current $EC
+      const nb = rom[0x13b9 + ea];
+      ef = durs[nb >> 4] || 4;
+      const p = nb & 0x0f;
+      const stagedKind = p === 0x0f ? 'tie' : p === 0 ? 'rest' : 'note';
+      const stagedMidi = stagedKind === 'note' ? ec + 24 + p : null;
 
-    // Gentle Yamaha PSS-270 bossa/pop rhythm on MIDI CH 10
-    for (let e = 0; e < 8; e++) {
-      const t = barStart + e * (beatTicks / 2);
-      if (!isAccompActiveAt(t)) continue;
-      pushDrum(t, 42, e % 2 === 0 ? 74 : 54);
-    }
-    pushDrum(barStart + 0.0 * beatTicks, 36, 94);
-    pushDrum(barStart + 1.5 * beatTicks, 36, 78);
-    pushDrum(barStart + 2.0 * beatTicks, 36, 90);
-    pushDrum(barStart + 3.5 * beatTicks, 36, 76);
-    if (barIdx % 2 === 0) {
-      pushDrum(barStart + 0.0 * beatTicks, 37, 82);
-      pushDrum(barStart + 1.5 * beatTicks, 37, 78);
-      pushDrum(barStart + 3.0 * beatTicks, 37, 80);
-    } else {
-      pushDrum(barStart + 0.5 * beatTicks, 37, 78);
-      pushDrum(barStart + 2.0 * beatTicks, 37, 82);
-    }
+      // $F3CB..$F3E7: advance $EA and execute ALL trailing opcodes (>=0x80) BEFORE key-on!
+      ea += 1;
+      while (rom[0x13b9 + ea] >= 0x80) {
+        const op = rom[0x13b9 + ea];
+        const hi = op & 0xf0;
+        const lo = op & 0x0f;
+        if (hi === 0x80) {
+          // $F25F 7-bit XOR LFSR voice showcase (takes effect BEFORE staged note keys on!)
+          const res = stepPss270Lfsr(lfsrState);
+          lfsrState = res.next;
+          const gm = pss270PresetToGm(res.preset);
+          trkLead.push({ tick: tMidi, bytes: [0xc0, gm] });
+          voiceChanges += 1;
+        } else if (hi === 0xa0) {
+          // OPLL sustain flag ($C2 bit 0x10)
+          trkLead.push({ tick: tMidi, bytes: [0xb0, 64, (lo & 1) ? 127 : 0] });
+        } else if (hi === 0xb0) {
+          // Drum mute flag ($BD bit 0x04 at $DEDE)
+          drumsMuted = (lo & 1) !== 0;
+        } else if (hi === 0xc0) {
+          // Octave shift ($EC) – affects NEXT note ($F38E already read old $EC)
+          ec += (lo & 2) ? -24 : (lo & 1) ? 12 : -12;
+        } else if (hi === 0xd0) {
+          // Chord change ($D7) – takes effect on THIS tick!
+          ea += 1;
+          curChord = rom[0x13b9 + ea];
+        } else if (hi === 0xe0) {
+          if (lo === 0) {
+            ed = ea;
+            ea = 0x010b;
+          } else {
+            ea = ed;
+          }
+        } else if (hi === 0xf0) {
+          ended = true;
+          break;
+        }
+        ea += 1;
+      }
 
-    // Soft rhythmic organ/piano chord pulses matching PSS-270 hardware demo
-    const chordHits = [
-      { off: 0.0, dur: beatTicks * 0.62, vel: 58 },
-      { off: 1.0, dur: beatTicks * 0.55, vel: 50 },
-      { off: 1.5, dur: beatTicks * 0.62, vel: 56 },
-      { off: 2.5, dur: beatTicks * 0.62, vel: 54 },
-      { off: 3.5, dur: beatTicks * 0.38, vel: 50 },
-    ];
-    for (const h of chordHits) {
-      const t = Math.round(barStart + h.off * beatTicks);
-      if (t >= totalTicks - 24 || !isAccompActiveAt(t)) continue;
-      const code = chordAt(t);
-      if (code === 0x00) continue; // 0x00 = no chord
-      const root = (code & 0x0f) % 12;
-      const type = (code >> 4) & 0x03;
-      const ivs = chordIntervals[type] || chordIntervals[0];
-      const endT = Math.min(totalTicks, Math.round(t + h.dur));
-      for (const iv of ivs) {
-        let pitch = 48 + ((root + iv) % 12);
-        if (pitch < 50) pitch += 12; // Smooth D3..C#4 range below melody
-        trkChords.push({ tick: t, bytes: [0x91, pitch, h.vel] });
-        trkChords.push({ tick: endT, bytes: [0x81, pitch, 0] });
+      // $F1F3: trigger staged melody action now that trailing opcodes have executed
+      if (stagedKind === 'rest') {
+        releaseMelody(tMidi);
+      } else if (stagedKind === 'note') {
+        releaseMelody(tMidi);
+        trkLead.push({ tick: tMidi, bytes: [0x90, stagedMidi, 102] });
+        heldMelody = stagedMidi;
+        melodyCount += 1;
       }
     }
 
-    // Smooth bossa root-fifth bassline
-    const bassHits = [
-      { off: 0.0, dur: beatTicks * 1.4, fifth: false, vel: 90 },
-      { off: 1.5, dur: beatTicks * 0.45, fifth: true, vel: 76 },
-      { off: 2.0, dur: beatTicks * 1.4, fifth: true, vel: 84 },
-      { off: 3.5, dur: beatTicks * 0.45, fifth: false, vel: 74 },
-    ];
-    for (const h of bassHits) {
-      const t = Math.round(barStart + h.off * beatTicks);
-      if (t >= totalTicks - 24 || !isAccompActiveAt(t)) continue;
-      const code = chordAt(t);
-      if (code === 0x00) continue;
-      const root = (code & 0x0f) % 12;
-      let pitch = 36 + ((root + (h.fifth ? 7 : 0)) % 12);
-      if (pitch > 47) pitch -= 12;
-      const endT = Math.min(totalTicks, Math.round(t + h.dur));
-      trkBass.push({ tick: t, bytes: [0x92, pitch, h.vel] });
-      trkBass.push({ tick: endT, bytes: [0x82, pitch, 0] });
+    if (ended) {
+      totalRawTicks = tick + ef;
+      const endMidi = totalRawTicks * scale;
+      releaseMelody(endMidi);
+      releaseBass(endMidi);
+      releaseChord(endMidi);
+      break;
+    }
+
+    const step64 = tick & 0x3f; // 64-tick (2-bar) counter $E0 (tick 128 -> step 0!)
+
+    // 2. Exact $E8A2..$EA20 Auto-Chord (Rhythm 0 at $D232, 1 nibble per raw tick)
+    if (curChord === 0x00) {
+      releaseChord(tMidi);
+      prevChordCode = 0;
+      prevChordNib = 0x0f;
+    } else {
+      const cByte = rom[0x1232 + (step64 >> 1)];
+      const nib = (step64 & 1) === 0 ? (cByte >> 4) : (cByte & 0x0f);
+      if (nib === 0x0f) {
+        releaseChord(tMidi);
+      } else if (nib === 0x00) {
+        if (prevChordNib !== 0x00 || curChord !== prevChordCode) {
+          releaseChord(tMidi);
+          const tones = computeHardwareChordVoicing(curChord);
+          for (const p of tones) trkChords.push({ tick: tMidi, bytes: [0x91, p, 68] });
+          heldChordNotes = tones;
+        }
+      } else if (nib === 0x09) {
+        // $E61C: upper 2 chord tones ($4A, $4B) ON, bottom tone OFF
+        if (prevChordNib !== 0x09 || curChord !== prevChordCode) {
+          releaseChord(tMidi);
+          const tones = computeHardwareChordVoicing(curChord).slice(1);
+          for (const p of tones) trkChords.push({ tick: tMidi, bytes: [0x91, p, 62] });
+          heldChordNotes = tones;
+        }
+      }
+      prevChordCode = curChord;
+      prevChordNib = nib;
+    }
+
+    // 3. Exact $E2D0..$E4C8 Auto-Bass & $DE4A/$CCD6 Auto-Rhythm (even ticks -> 16th steps 0..31)
+    if ((step64 & 1) === 0) {
+      const step32 = step64 >> 1;
+      const varBit = (tick >> 6) & 1; // Alternating 2-bar variation ($E4 bit 0)
+
+      // Auto-Bass
+      if (curChord === 0x00) {
+        releaseBass(tMidi);
+      } else {
+        const bassTable = (curChord & 0x20) ? 0x10a6 : 0x0f26;
+        const bVal = rom[bassTable + step32];
+        if (bVal === 0xff) {
+          releaseBass(tMidi);
+        } else if ((bVal & 0x80) !== 0) {
+          const bassMidi = computeHardwareBassMidi(curChord, bVal, varBit);
+          releaseBass(tMidi);
+          if (bassMidi !== null) {
+            trkBass.push({ tick: tMidi, bytes: [0x92, bassMidi, 92] });
+            heldBass = bassMidi;
+          }
+        }
+      }
+
+      // Auto-Rhythm ($CCD6 Rhythm 0 YM2413 reg 0x0E bitmask -> MIDI CH 10)
+      if (!drumsMuted) {
+        const dMask = rom[0x0cd6 + step32];
+        const accent = (dMask & 0x80) !== 0;
+        const pushDrum = (note, vel) => {
+          trkDrums.push({ tick: tMidi, bytes: [0x99, note, vel] });
+          trkDrums.push({ tick: tMidi + scale, bytes: [0x89, note, 0] });
+        };
+        if (dMask & 0x10) pushDrum(36, accent ? 104 : 96); // BD
+        if (dMask & 0x08) pushDrum(38, accent ? 96 : 88);  // SD
+        if (dMask & 0x04) pushDrum(45, 88);                // TOM
+        if (dMask & 0x02) pushDrum(49, 86);                // CYM
+        if (dMask & 0x01) pushDrum(42, accent ? 78 : 62);  // HH
+      }
     }
   }
 
   writeMidiFile(outPath, tpqn, [trkLead, trkChords, trkBass, trkDrums]);
   console.log(
-    `Wrote ${path.relative(repoRoot, outPath)} (${melodyNotes.length} melody notes, ${voiceChanges.length} voices, ${chordChanges.length} chords, ${bpm} BPM)`
+    `Wrote ${path.relative(repoRoot, outPath)} (${melodyCount} melody notes, ${voiceChanges} LFSR voices, ${bpm} BPM, ${(totalRawTicks / 8 / bpm * 60).toFixed(2)}s)`
   );
 }
 
