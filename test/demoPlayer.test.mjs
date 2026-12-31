@@ -70,8 +70,8 @@ describe('DemoMidiPlayer, silence trimming & GM voice mapping', () => {
     player.stop();
   });
 
-  it('parses all 13 curated demo MIDI files cleanly and classifies multitimbral, leadChannel, and CH 10 rhythm tracks accurately', () => {
-    assert.equal(DEMO_SONGS.length, 13);
+  it('parses all 10 curated demo MIDI files cleanly and classifies multitimbral, leadChannel, and CH 10 rhythm tracks accurately', () => {
+    assert.equal(DEMO_SONGS.length, 10);
     assert.equal(DEFAULT_DEMO_SONG_ID, 'portasound-bossa');
 
     for (const song of DEMO_SONGS) {
