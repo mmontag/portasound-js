@@ -655,11 +655,33 @@ function parsePss480AccompTrack(rom, start, end, { startTick = 0, barTicks = 96,
 // to match the 2:1 jazz triplet swing of the sequencer melody (0 / 8 / 16 mod 24).
 const SWING_SUB_TICKS = [0, 4, 8, 12, 14, 16, 20, 22];
 
-// Render real PSS-480 ROM Auto-Accompaniment Style tracks (4 melodic + CH 10 PCM drums)
+// Exact PSS-480 Bank 3 ($4A3A / file 0xCA3A) 3-voice Auto-Chord voicing lookup ($915C / $958F)
+function lookupPss480ChordVoices(rom, chordMode, chordType, inv, root, romVoice) {
+  const off = 0xca3a + chordMode * 128 + chordType * 8 + inv * 2;
+  if (off + 1 >= rom.length) return [];
+  const b0 = rom[off];
+  const b1 = rom[off + 1];
+  const raw5 = [(b0 >> 3) & 0x1f, ((b0 & 0x07) << 2) | (b1 >> 6), b1 & 0x1f];
+  const vInfo = PSS480_ROM_VOICE_TO_GM[romVoice];
+  const octShift = vInfo ? vInfo.octShift : 0;
+  const out = [];
+  for (const v of raw5) {
+    let n = (v & 0x0f) + root + 60;
+    if (v & 0x10) n -= 16;
+    if (root > 6) n -= 12;
+    n += octShift;
+    n = Math.min(Math.max(n, 36), 96);
+    if (!out.includes(n)) out.push(n);
+  }
+  return out;
+}
+
+// Render real PSS-480 ROM Auto-Accompaniment Style tracks (T0..T3 + T4 3-voice Auto-Chord + CH 10 PCM drums)
 // driven by a decoded 5th-track timeline: [{ tick, dur, styleIdx, root, type, ctl }, ...]
 function renderPss480StyleAccompaniment(rom, timeline, { totalTicks, firstBarTick = 0, barTicks = 96, name, accompVols = [72, 74, 72, 98] }) {
   // Channels 4, 5, 6 = Style T0, T1, T2 (chords / layered synth bass / big-band horns / plucks)
   // Channel 7 = Style T3 (sub-bass / walking wood bass)
+  // Channel 8 = Style T4 (+0x2E5 3-voice Auto-Chord guitar / trombone comping)
   // Channel 9 = CH 10 PCM Drums
   const accompChs = [4, 5, 6, 7];
   const accompNames = ['Auto Track 1', 'Auto Track 2', 'Auto Track 3', 'Auto Bass'];
@@ -670,6 +692,11 @@ function renderPss480StyleAccompaniment(rom, timeline, { totalTicks, firstBarTic
     { tick: 0, bytes: [0xb0 | ch, 7, accompVols[idx]] },
     { tick: 0, bytes: [0xb0 | ch, 10, accompPans[idx]] },
   ]);
+  const trkChord = [
+    trackNameEvent(`${name} Auto Chord`),
+    { tick: 0, bytes: [0xb8, 7, 82] },
+    { tick: 0, bytes: [0xb8, 10, 82] },
+  ];
   const trkDrums = [
     trackNameEvent(`${name} PCM Rhythm`),
     { tick: 0, bytes: [0xb9, 7, 100] },
@@ -677,12 +704,21 @@ function renderPss480StyleAccompaniment(rom, timeline, { totalTicks, firstBarTic
 
   const lastGm = [-1, -1, -1, -1];
   const heldNote = [null, null, null, null];
+  let lastChordGm = -1;
+  let heldChordNotes = [];
+  let prevSegChordKey = '';
 
   const releaseTrack = (idx, t) => {
     if (heldNote[idx] !== null) {
       tracks[idx].push({ tick: t, bytes: [0x80 | accompChs[idx], heldNote[idx], 0] });
       heldNote[idx] = null;
     }
+  };
+  const releaseChord = (t) => {
+    for (const n of heldChordNotes) {
+      trkChord.push({ tick: t, bytes: [0x88, n, 0] });
+    }
+    heldChordNotes = [];
   };
 
   function segAt(t) {
@@ -692,12 +728,18 @@ function renderPss480StyleAccompaniment(rom, timeline, { totalTicks, firstBarTic
     return null;
   }
 
-  // Map 0xC0..0xC4 control byte + bar parity -> Style section index (0..4)
+  // Map 0xC0..0xC4 control byte + bar parity -> Style data bar index (0..4) and header section (0..3)
   function sectionFor(ctl, barIdx) {
     if (ctl === 0xc1) return 2; // Fill 1
     if (ctl === 0xc2) return 3; // Fill 2
     if (ctl === 0xc4) return 4; // Break / Ending
     return barIdx & 1;          // Main A (0) / Main B (1)
+  }
+  function headerSecFor(ctl) {
+    if (ctl === 0xc1) return 1; // Fill 1
+    if (ctl === 0xc2) return 2; // Fill 2
+    if (ctl === 0xc4) return 3; // Break
+    return 0;                   // Main (2 bars)
   }
 
   const beatTicks = barTicks / 4; // 24 ticks/beat
@@ -717,7 +759,11 @@ function renderPss480StyleAccompaniment(rom, timeline, { totalTicks, firstBarTic
       if (t >= totalTicks) break;
 
       const sec = sectionFor(seg.ctl, barIdx);
+      const hSec = headerSecFor(seg.ctl);
       const isDrumSoloStyle = seg.styleIdx === 0x6f;
+      const chordKey = `${seg.styleIdx}:${seg.root}:${seg.type}`;
+      const chordChanged = chordKey !== prevSegChordKey;
+      prevSegChordKey = chordKey;
 
       // 4 Melodic Accompaniment Style Tracks (+0x45, +0xED, +0x195, +0x23D; 168B each, 32B per section)
       if (!isDrumSoloStyle) {
@@ -747,8 +793,55 @@ function renderPss480StyleAccompaniment(rom, timeline, { totalTicks, firstBarTic
             heldNote[ti] = midi;
           }
         }
+
+        // Track 4 (+0x2E5, 5 sections x 16B = 32 nibbles/bar): 3-voice Auto-Chord ($93E0 / $958F)
+        const chordRomVoice = style.voices[4];
+        const chordVInfo = PSS480_ROM_VOICE_TO_GM[chordRomVoice] || { gm: 29, octShift: 0 };
+        if (lastChordGm !== chordVInfo.gm) {
+          releaseChord(t);
+          trkChord.push({ tick: t, bytes: [0xc8, chordVInfo.gm] });
+          lastChordGm = chordVInfo.gm;
+        }
+        const t4Byte = style.buf[0x2e5 + sec * 16 + ((step & 31) >> 1)];
+        const nibble = (step & 1) === 0 ? (t4Byte >> 4) & 0x0f : t4Byte & 0x0f;
+        const val = (nibble + 0x0f) & 0x0f; // 0->0x0F (note-off), 0xF->0x0E (hold), 1..12->0..11
+        if (val === 0x0f) {
+          releaseChord(t);
+        } else if (val === 0x0e) {
+          if (chordChanged) releaseChord(t);
+        } else if (val < 12) {
+          const mode = val >> 2;  // 0=retrigger, 1=legato voice-lead, 2=strummed
+          const inv = val & 0x03; // 0..3 inversion
+          const chordMode = style.buf[0x10 + hSec * 5 + 4];
+          const notes = lookupPss480ChordVoices(rom, chordMode, seg.type, inv, seg.root, chordRomVoice);
+          const vol4 = style.vols[4] || 21;
+          const chordVel = Math.min(92, Math.max(48, Math.round(44 + vol4 * 1.1)));
+          if (mode === 1) {
+            // Legato ($94B4): keep common tones held, release old notes, strike only new notes
+            const stillHeld = [];
+            for (const oldN of heldChordNotes) {
+              if (notes.includes(oldN)) stillHeld.push(oldN);
+              else trkChord.push({ tick: t, bytes: [0x88, oldN, 0] });
+            }
+            for (const n of notes) {
+              if (!stillHeld.includes(n)) {
+                trkChord.push({ tick: t, bytes: [0x98, n, chordVel] });
+                stillHeld.push(n);
+              }
+            }
+            heldChordNotes = stillHeld;
+          } else {
+            releaseChord(t);
+            notes.forEach((n, ni) => {
+              const nt = mode === 2 ? Math.min(totalTicks - 1, t + ni) : t;
+              trkChord.push({ tick: nt, bytes: [0x98, n, chordVel] });
+            });
+            heldChordNotes = notes;
+          }
+        }
       } else {
         for (let ti = 0; ti < 4; ti++) releaseTrack(ti, t);
+        releaseChord(t);
       }
 
       // Exact PCM Drum Bitmaps on CH 10 (16 steps per bar -> fires on even 32nd steps)
@@ -774,7 +867,8 @@ function renderPss480StyleAccompaniment(rom, timeline, { totalTicks, firstBarTic
   }
 
   for (let ti = 0; ti < 4; ti++) releaseTrack(ti, totalTicks);
-  return [...tracks, trkDrums];
+  releaseChord(totalTicks);
+  return [...tracks, trkChord, trkDrums];
 }
 
 // Decode PSS-480 Main Demo (0xDB7C..0xE88F) – iconic 124 BPM J-Fusion demo with Styles 111..121
