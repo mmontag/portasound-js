@@ -1,11 +1,9 @@
 import React from 'react';
 import PortasoundButton from './PortasoundButton';
 import PortasoundSlider from './PortasoundSlider';
+import { DEFAULT_PORTAMENTO_STATE } from './urlState';
 
-export const DEFAULT_PORTAMENTO_STATE = {
-  enabled: 0,
-  time: 25, // ~87 ms linear glide
-};
+export { DEFAULT_PORTAMENTO_STATE };
 
 export function formatPortaTime(v) {
   const n = Number(v);

@@ -1,14 +1,9 @@
 import React from 'react';
 import PortasoundButton from './PortasoundButton';
 import PortasoundSlider from './PortasoundSlider';
+import { DEFAULT_CHORUS_STATE } from './urlState';
 
-export const DEFAULT_CHORUS_STATE = {
-  symphonic: 0,
-  symphonicRate: 20,  // 2.18 Hz (exact PSS-270 IC7 NJM4558 LFO)
-  symphonicDepth: 25, // 50% (exact MN3206 1.0..3.74 ms sweep & wet mix)
-  unison: 0,
-  unisonDetune: 5,    // ±5 cents per side
-};
+export { DEFAULT_CHORUS_STATE };
 
 function formatSymphonicRate(v) {
   const n = Number(v);
