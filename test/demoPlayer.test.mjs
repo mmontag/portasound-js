@@ -162,6 +162,11 @@ describe('DemoMidiPlayer, silence trimming & GM voice mapping', () => {
     const upperBass1 = ev1.find((e) => e.channel === 5 && e.subtype === 0x9 && e.param2 > 0);
     assert.ok(bassStart1 && bassStart1.playTime === 0 && bassStart1.param1 === 33, 'Demo 1 low bass should start on A1 (33) at t=0');
     assert.ok(upperBass1 && upperBass1.playTime === 0 && upperBass1.param1 === 45, 'Demo 1 upper bass should double on A2 (45) at t=0');
+    // Style 112 T4 Auto-Chord (ch 8, 54 Rock Guitar 2) enters on Bar 2 offbeat (~4.11s) with A3/C4/G4 (57/60/67)
+    const firstChord1 = ev1.filter((e) => e.channel === 8 && e.subtype === 0x9 && e.param2 > 0).slice(0, 3);
+    assert.equal(firstChord1.length, 3, 'Style 112 T4 Auto-Chord should strike 3-voice Am7 voicing');
+    assert.ok(Math.abs(firstChord1[0].playTime - 4113) < 10, `expected T4 chord at ~4113ms, got ${firstChord1[0].playTime}`);
+    assert.deepEqual(firstChord1.map((e) => e.param1).sort((a, b) => a - b), [57, 60, 67]);
     const drums1 = ev1.filter((e) => e.channel === 9 && e.subtype === 0x9 && e.param2 > 0);
     assert.ok(drums1.length > 1000, `expected >1000 PCM drum hits in Demo 1, got ${drums1.length}`);
     // Lead Electric Trumpet (GM 83 on ch 0) enters at bar 4 (16 beats @ 124 BPM = 7741.9 ms)
