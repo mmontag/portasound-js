@@ -1309,10 +1309,10 @@ class App extends React.Component {
       <div className="App">
         <div className="app-top">
           <header>
-            <div className="header-logo">
+            <a href="/" className="header-logo">
               <img src="/images/portasound-cyan.png" alt="Portasound" />
               <img src="/images/js.png" alt="JS" />
-            </div>
+            </a>
             <h1>FM Synthesizer &amp; SysEx Editor for Yamaha PortaSound Keyboards</h1>
           </header>
           <div className={`app-settings${hasHardwareMidi ? ' has-hardware-midi' : ' no-hardware-midi'}`}>

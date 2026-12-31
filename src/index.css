@@ -74,9 +74,10 @@ header h1, .label {
   font-weight: normal;
 }
 .header-logo {
-  display: flex;
+  display: inline-flex;
   align-items: center;
   flex-wrap: nowrap;
+  text-decoration: none;
 }
 header img {
   height: min(60px, calc((100vw - 24px) / 7.3));
