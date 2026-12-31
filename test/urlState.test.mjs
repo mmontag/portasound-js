@@ -127,7 +127,7 @@ describe('URL state bit-packed codec & query serialization', () => {
     const fw = getFactoryPresets('pss140').find((p) => p.id === 'factory:pss140:26');
     assert.ok(fw);
 
-    // 0. Clean default state (PSS-170/270 + 01 Piano 2 + default FX) collapses to bare '/'
+    // 0. Clean default state (PSS-170/270 + 00 Piano 1 + default FX) collapses to bare '/'
     const defaultPreset = getFactoryPresets(DEFAULT_LAYOUT_KEY).find((p) => p.id === DEFAULT_PRESET_ID);
     assert.ok(defaultPreset);
     assert.equal(
@@ -143,7 +143,7 @@ describe('URL state bit-packed codec & query serialization', () => {
       }),
       ''
     );
-    // Adding non-default FX on the default preset emits ?m=pss270&p=1&fx=...
+    // Adding non-default FX on the default preset emits ?m=pss270&p=0&fx=...
     const defaultWithFx = encodeUrlSearch({
       layoutKey: DEFAULT_LAYOUT_KEY,
       activePresetId: defaultPreset.id,
@@ -154,7 +154,7 @@ describe('URL state bit-packed codec & query serialization', () => {
       chorus: { ...DEFAULT_CHORUS_STATE, symphonic: 1 },
       portamento: DEFAULT_PORTAMENTO_STATE,
     });
-    assert.match(defaultWithFx, /^\?m=pss270&p=1&fx=[A-Za-z0-9_-]{6}$/);
+    assert.match(defaultWithFx, /^\?m=pss270&p=0&fx=[A-Za-z0-9_-]{6}$/);
 
     // 1. Clean factory preset: only m & p
     const cleanSearch = encodeUrlSearch({

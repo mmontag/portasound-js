@@ -28,7 +28,7 @@ export const INIT_PRESET_ID = 'init';
 export const INIT_PRESET_NAME = 'Init';
 
 export const DEFAULT_LAYOUT_KEY = 'pss270';
-export const DEFAULT_PRESET_ID = 'factory:pss270:01';
+export const DEFAULT_PRESET_ID = 'factory:pss270:00';
 
 export const LAYOUT_LIST = [
   {
