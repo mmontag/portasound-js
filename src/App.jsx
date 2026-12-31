@@ -22,8 +22,13 @@ import { PSS480 } from './PSS480';
 import { PSSOpll } from './PSSOpll';
 import { DSR2000 } from './DSR2000';
 import { TestBench } from './TestBench';
-import { DEFAULT_CHORUS_STATE } from './ChorusSubgroup';
-import { DEFAULT_PORTAMENTO_STATE } from './PortamentoControls';
+import {
+  SHARED_PRESET_ID,
+  DEFAULT_CHORUS_STATE,
+  DEFAULT_PORTAMENTO_STATE,
+  encodeUrlSearch,
+  decodeUrlSearch,
+} from './urlState';
 import { ConfirmDialog } from './ConfirmDialog';
 import { PianoKeyboard } from './PianoKeyboard';
 import {
@@ -48,6 +53,15 @@ import {
 
 const MIDI_OUTPUT_ID_KEY = 'midiOutputId';
 const DEMO_SONG_ID_KEY = 'demoSongId';
+const URL_SYNC_DEBOUNCE_MS = 250;
+
+function valuesEqual(a, b) {
+  if (!Array.isArray(a) || !Array.isArray(b) || a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) {
+    if (a[i] !== b[i]) return false;
+  }
+  return true;
+}
 
 const LAYOUT_COMPONENTS = {
   pss480: PSS480,
@@ -65,6 +79,7 @@ class App extends React.Component {
     this.midiInputListeners = [];
     this.fileInputRef = React.createRef();
     this.statusTimer = null;
+    this.urlSyncTimer = null;
     this.demoBufferCache = new Map();
     this.demoPlayToken = 0;
     this.dragDepth = 0;
@@ -82,19 +97,86 @@ class App extends React.Component {
     }
 
     const { store, migratedCount, error } = loadStore();
-    const layoutKey = store.activeLayout;
-    const activePresetId = store.activePresetByLayout[layoutKey] || INIT_PRESET_ID;
-    const activeFactory = findFactoryPreset(layoutKey, activePresetId);
-    const savedPreset = activeFactory
-      ? null
-      : (store.presets[layoutKey] || []).find((p) => p.id === activePresetId) || null;
-    const initialPreset = activeFactory || savedPreset;
-    const initialValues = initialPreset
-      ? initialPreset.values.slice()
-      : getDefaultValues(layoutKey);
+    const urlState =
+      typeof window !== 'undefined' ? decodeUrlSearch(window.location.search) : null;
+
+    let layoutKey = store.activeLayout;
+    const activePresetByLayout = { ...store.activePresetByLayout };
+    let sharedPreset = null;
+    let initialValues = null;
+    let chorus = { ...DEFAULT_CHORUS_STATE };
+    let portamento = { ...DEFAULT_PORTAMENTO_STATE };
+
+    let statusMessage = '';
+    let statusIsError = false;
+    if (error) {
+      statusMessage = error;
+      statusIsError = true;
+    } else if (migratedCount > 0) {
+      statusMessage = `Migrated ${migratedCount} saved preset${migratedCount === 1 ? '' : 's'} from previous version.`;
+    }
+
+    if (urlState) {
+      layoutKey = urlState.layoutKey;
+      if (urlState.chorus) chorus = urlState.chorus;
+      if (urlState.portamento) portamento = urlState.portamento;
+
+      if (urlState.factoryPresetId) {
+        const factory = findFactoryPreset(layoutKey, urlState.factoryPresetId);
+        activePresetByLayout[layoutKey] = factory ? factory.id : INIT_PRESET_ID;
+        initialValues = urlState.values
+          ? urlState.values.slice()
+          : factory
+          ? factory.values.slice()
+          : getDefaultValues(layoutKey);
+      } else if (urlState.values) {
+        const localPresets = store.presets[layoutKey] || [];
+        const localMatch = localPresets.find(
+          (p) =>
+            valuesEqual(p.values, urlState.values) &&
+            (!urlState.name || p.name.toLowerCase() === urlState.name.toLowerCase())
+        );
+        if (localMatch) {
+          activePresetByLayout[layoutKey] = localMatch.id;
+          initialValues = localMatch.values.slice();
+        } else {
+          const sharedName = urlState.name || 'Shared Patch';
+          sharedPreset = {
+            id: SHARED_PRESET_ID,
+            layoutKey,
+            name: sharedName,
+            values: urlState.values.slice(),
+          };
+          activePresetByLayout[layoutKey] = SHARED_PRESET_ID;
+          initialValues = urlState.values.slice();
+          if (!statusIsError) {
+            statusMessage = `Loaded shared preset "${sharedName}" (click Save As to keep).`;
+          }
+        }
+      }
+    }
+
+    if (!initialValues) {
+      const activePresetId = activePresetByLayout[layoutKey] || INIT_PRESET_ID;
+      const activeFactory = findFactoryPreset(layoutKey, activePresetId);
+      const savedPreset = activeFactory
+        ? null
+        : (store.presets[layoutKey] || []).find((p) => p.id === activePresetId) || null;
+      const initialPreset = activeFactory || savedPreset;
+      initialValues = initialPreset
+        ? initialPreset.values.slice()
+        : getDefaultValues(layoutKey);
+    }
 
     this.builtinSynth = new BuiltinSynth();
     this.builtinSynth.setLayout(layoutKey, initialValues);
+    this.builtinSynth.setSymphonic(chorus.symphonic);
+    this.builtinSynth.setSymphonicRate(chorus.symphonicRate);
+    this.builtinSynth.setSymphonicDepth(chorus.symphonicDepth);
+    this.builtinSynth.setUnison(chorus.unison);
+    this.builtinSynth.setUnisonDetune(chorus.unisonDetune);
+    this.builtinSynth.setPortamento(portamento.enabled);
+    this.builtinSynth.setPortamentoTime(portamento.time);
 
     this.demoPlayer = new DemoMidiPlayer({
       onNoteOn: this.handleDemoNoteOn,
@@ -106,21 +188,13 @@ class App extends React.Component {
       allowProgramChange: false,
     });
 
-    let statusMessage = '';
-    let statusIsError = false;
-    if (error) {
-      statusMessage = error;
-      statusIsError = true;
-    } else if (migratedCount > 0) {
-      statusMessage = `Migrated ${migratedCount} saved preset${migratedCount === 1 ? '' : 's'} from previous version.`;
-    }
-
     this.state = {
       midiOutputs: [], // For UI/display only; midiAccess.outputs converted to array
       midiOutputId: '', // Optional hardware MIDI output ('' = None)
       layoutKey,
       presetsByLayout: store.presets,
-      activePresetByLayout: store.activePresetByLayout,
+      activePresetByLayout,
+      sharedPreset,
       workingValues: initialValues,
       statusMessage,
       statusIsError,
@@ -131,8 +205,8 @@ class App extends React.Component {
       isDragOver: false,
       demoActiveNotes: new Set(),
       externalActiveNotes: new Set(),
-      chorus: { ...DEFAULT_CHORUS_STATE },
-      portamento: { ...DEFAULT_PORTAMENTO_STATE },
+      chorus,
+      portamento,
     };
   }
 
@@ -153,6 +227,7 @@ class App extends React.Component {
     window.addEventListener('keydown', this.handleWindowDragKeyDown);
     window.addEventListener('keydown', this.handlePresetHotkey);
     this.scheduleStatusClear();
+    this.scheduleUrlSync(true);
   }
 
   componentDidUpdate(prevProps, prevState) {
@@ -168,6 +243,10 @@ class App extends React.Component {
     if (this.statusTimer) {
       clearTimeout(this.statusTimer);
       this.statusTimer = null;
+    }
+    if (this.urlSyncTimer) {
+      clearTimeout(this.urlSyncTimer);
+      this.urlSyncTimer = null;
     }
     window.removeEventListener('dragenter', this.handleWindowDragEnter);
     window.removeEventListener('dragover', this.handleWindowDragOver);
@@ -190,6 +269,10 @@ class App extends React.Component {
       clearTimeout(this.statusTimer);
       this.statusTimer = null;
     }
+    if (this.urlSyncTimer) {
+      clearTimeout(this.urlSyncTimer);
+      this.urlSyncTimer = null;
+    }
     if (this.state.statusMessage && !this.state.statusIsError) {
       this.statusTimer = setTimeout(() => {
         this.statusTimer = null;
@@ -198,19 +281,72 @@ class App extends React.Component {
     }
   };
 
+  applyUrlStateNow = () => {
+    if (typeof window === 'undefined' || !window.history || !window.history.replaceState) {
+      return;
+    }
+    const { layoutKey, workingValues, chorus, portamento } = this.state;
+    const activePresetId = this.getActivePresetId();
+    const activePreset = this.getActivePreset();
+    const isCustomPreset =
+      activePresetId === SHARED_PRESET_ID || !isFactoryPresetId(layoutKey, activePresetId);
+    const nextSearch = encodeUrlSearch({
+      layoutKey,
+      activePresetId,
+      activePresetName: activePreset ? activePreset.name : '',
+      isCustomPreset,
+      isDirty: this.isDirty(),
+      workingValues,
+      chorus,
+      portamento,
+    });
+    if (!nextSearch || window.location.search === nextSearch) return;
+    try {
+      window.history.replaceState(
+        null,
+        '',
+        `${window.location.pathname}${nextSearch}${window.location.hash}`
+      );
+    } catch {
+      // Ignore History API restrictions
+    }
+  };
+
+  scheduleUrlSync = (immediate = false) => {
+    if (this.urlSyncTimer) {
+      clearTimeout(this.urlSyncTimer);
+      this.urlSyncTimer = null;
+    }
+    if (immediate) {
+      this.applyUrlStateNow();
+      return;
+    }
+    this.urlSyncTimer = setTimeout(() => {
+      this.urlSyncTimer = null;
+      this.applyUrlStateNow();
+    }, URL_SYNC_DEBOUNCE_MS);
+  };
+
   getActivePresetId = (state = this.state) => {
     return state.activePresetByLayout[state.layoutKey] || INIT_PRESET_ID;
   };
 
+  getSharedPreset = (state = this.state) => {
+    return state.sharedPreset && state.sharedPreset.layoutKey === state.layoutKey
+      ? state.sharedPreset
+      : null;
+  };
+
   getSavedPreset = (state = this.state) => {
     const activeId = this.getActivePresetId(state);
-    if (isFactoryPresetId(state.layoutKey, activeId)) return null;
+    if (activeId === SHARED_PRESET_ID || isFactoryPresetId(state.layoutKey, activeId)) return null;
     const list = state.presetsByLayout[state.layoutKey] || [];
     return list.find((p) => p.id === activeId) || null;
   };
 
   getActivePreset = (state = this.state) => {
     const activeId = this.getActivePresetId(state);
+    if (activeId === SHARED_PRESET_ID) return this.getSharedPreset(state);
     return findFactoryPreset(state.layoutKey, activeId) || this.getSavedPreset(state);
   };
 
@@ -258,10 +394,14 @@ class App extends React.Component {
   };
 
   persistStore = (layoutKey, presetsByLayout, activePresetByLayout) => {
+    const cleanActive = {};
+    for (const [k, v] of Object.entries(activePresetByLayout)) {
+      cleanActive[k] = v === SHARED_PRESET_ID ? INIT_PRESET_ID : v;
+    }
     const { ok, error } = saveStore({
       activeLayout: layoutKey,
       presets: presetsByLayout,
-      activePresetByLayout,
+      activePresetByLayout: cleanActive,
     });
     if (!ok && error) {
       this.setState({ statusMessage: error, statusIsError: true });
@@ -309,12 +449,20 @@ class App extends React.Component {
     const { layoutKey, presetsByLayout, activePresetByLayout, workingValues } = this.state;
     const activeId = this.getActivePresetId();
     const saved = this.getSavedPreset();
+    const active = this.getActivePreset();
     const targetName =
-      nameOverride !== undefined ? nameOverride : saved ? saved.name : INIT_PRESET_NAME;
+      nameOverride !== undefined
+        ? nameOverride
+        : saved
+        ? saved.name
+        : active && active.id !== INIT_PRESET_ID
+        ? active.name
+        : INIT_PRESET_NAME;
     const currentList = presetsByLayout[layoutKey] || [];
+    const effectiveActiveId = activeId === SHARED_PRESET_ID ? INIT_PRESET_ID : activeId;
     const { presets: nextList, savedPreset, created } = savePreset(
       currentList,
-      activeId,
+      effectiveActiveId,
       targetName,
       workingValues
     );
@@ -326,6 +474,7 @@ class App extends React.Component {
       {
         presetsByLayout: nextPresetsByLayout,
         activePresetByLayout: nextActiveByLayout,
+        sharedPreset: null,
         workingValues: savedPreset.values.slice(),
         statusMessage: created
           ? `Saved new preset "${savedPreset.name}".`
@@ -334,6 +483,7 @@ class App extends React.Component {
       },
       () => {
         this.persistStore(layoutKey, nextPresetsByLayout, nextActiveByLayout);
+        this.scheduleUrlSync(true);
         if (afterSave) afterSave();
       }
     );
@@ -378,11 +528,16 @@ class App extends React.Component {
     const nextName = active ? active.name : INIT_PRESET_NAME;
     const nextValues = active ? active.values.slice() : getDefaultValues(layoutKey);
 
-    this.setState({
-      workingValues: nextValues,
-      statusMessage: `Reverted "${nextName}".`,
-      statusIsError: false,
-    });
+    this.setState(
+      {
+        workingValues: nextValues,
+        statusMessage: `Reverted "${nextName}".`,
+        statusIsError: false,
+      },
+      () => {
+        this.scheduleUrlSync(true);
+      }
+    );
     this.syncOutputPatch(layoutKey, nextValues);
     if (this.state.demoPlaying) {
       this.builtinSynth.overrideLeadWithLivePatch();
@@ -428,6 +583,7 @@ class App extends React.Component {
             () => {
               this.persistStore(layoutKey, nextPresetsByLayout, nextActiveByLayout);
               this.syncOutputPatch(layoutKey, nextValues);
+              this.scheduleUrlSync(true);
             }
           );
         },
@@ -442,7 +598,10 @@ class App extends React.Component {
       const { layoutKey, presetsByLayout, activePresetByLayout } = this.state;
       const factoryTarget = findFactoryPreset(layoutKey, nextPresetId);
       const list = presetsByLayout[layoutKey] || [];
-      const target = factoryTarget || list.find((p) => p.id === nextPresetId) || null;
+      const sharedTarget =
+        nextPresetId === SHARED_PRESET_ID ? this.getSharedPreset() : null;
+      const target =
+        sharedTarget || factoryTarget || list.find((p) => p.id === nextPresetId) || null;
       const resolvedId = target ? target.id : INIT_PRESET_ID;
       const nextName = target ? target.name : INIT_PRESET_NAME;
       const nextValues = target ? target.values.slice() : getDefaultValues(layoutKey);
@@ -451,6 +610,7 @@ class App extends React.Component {
       this.setState(
         {
           activePresetByLayout: nextActiveByLayout,
+          sharedPreset: sharedTarget ? this.state.sharedPreset : null,
           workingValues: nextValues,
           statusMessage: `Loaded "${nextName}".`,
           statusIsError: false,
@@ -458,6 +618,7 @@ class App extends React.Component {
         () => {
           this.persistStore(layoutKey, presetsByLayout, nextActiveByLayout);
           this.syncOutputPatch(layoutKey, nextValues);
+          this.scheduleUrlSync(true);
           if (this.state.demoPlaying) {
             this.builtinSynth.overrideLeadWithLivePatch();
           }
@@ -468,9 +629,11 @@ class App extends React.Component {
 
   stepPreset = (delta) => {
     const { layoutKey, presetsByLayout } = this.state;
+    const shared = this.getSharedPreset();
     const allPresets = [
       ...getFactoryPresets(layoutKey),
       ...(presetsByLayout[layoutKey] || []),
+      ...(shared ? [shared] : []),
     ];
     if (allPresets.length <= 1) return;
 
@@ -526,6 +689,7 @@ class App extends React.Component {
         {
           layoutKey: nextLayoutKey,
           activePresetByLayout: nextActiveByLayout,
+          sharedPreset: null,
           workingValues: nextValues,
           statusMessage: '',
           statusIsError: false,
@@ -533,6 +697,7 @@ class App extends React.Component {
         () => {
           this.persistStore(nextLayoutKey, presetsByLayout, nextActiveByLayout);
           this.syncOutputPatch(nextLayoutKey, nextValues, { layoutChanged: true });
+          this.scheduleUrlSync(true);
         }
       );
     });
@@ -611,6 +776,7 @@ class App extends React.Component {
           layoutKey: targetLayoutKey,
           presetsByLayout: nextPresetsByLayout,
           activePresetByLayout: nextActiveByLayout,
+          sharedPreset: null,
           workingValues: first.values.slice(),
           statusMessage: message,
           statusIsError: false,
@@ -620,6 +786,7 @@ class App extends React.Component {
           this.syncOutputPatch(targetLayoutKey, first.values, {
             layoutChanged: targetLayoutKey !== prevLayoutKey,
           });
+          this.scheduleUrlSync(true);
           if (this.state.demoPlaying) {
             this.builtinSynth.overrideLeadWithLivePatch();
           }
@@ -1034,10 +1201,16 @@ class App extends React.Component {
     if (max === undefined) return;
     const value = Math.min(Math.max(Math.round(Number(rawValue) || 0), 0), max);
 
-    this.setState((prev) => {
-      if (prev.chorus[key] === value) return null;
-      return { chorus: { ...prev.chorus, [key]: value } };
-    });
+    const isToggle = key === 'symphonic' || key === 'unison';
+    this.setState(
+      (prev) => {
+        if (prev.chorus[key] === value) return null;
+        return { chorus: { ...prev.chorus, [key]: value } };
+      },
+      () => {
+        this.scheduleUrlSync(isToggle);
+      }
+    );
 
     if (key === 'symphonic') this.builtinSynth.setSymphonic(value);
     else if (key === 'symphonicRate') this.builtinSynth.setSymphonicRate(value);
@@ -1052,10 +1225,16 @@ class App extends React.Component {
     if (max === undefined) return;
     const value = Math.min(Math.max(Math.round(Number(rawValue) || 0), 0), max);
 
-    this.setState((prev) => {
-      if (prev.portamento[key] === value) return null;
-      return { portamento: { ...prev.portamento, [key]: value } };
-    });
+    const isToggle = key === 'enabled';
+    this.setState(
+      (prev) => {
+        if (prev.portamento[key] === value) return null;
+        return { portamento: { ...prev.portamento, [key]: value } };
+      },
+      () => {
+        this.scheduleUrlSync(isToggle);
+      }
+    );
 
     if (key === 'enabled') this.builtinSynth.setPortamento(value);
     else if (key === 'time') this.builtinSynth.setPortamentoTime(value);
@@ -1070,7 +1249,9 @@ class App extends React.Component {
     if (value !== workingValues[idx]) {
       const nextValues = workingValues.slice();
       nextValues[idx] = value;
-      this.setState({ workingValues: nextValues });
+      this.setState({ workingValues: nextValues }, () => {
+        this.scheduleUrlSync(false);
+      });
 
       this.builtinSynth.applyParam(layoutKey, idx, value, nextValues);
       if (this.state.demoPlaying) {
@@ -1106,9 +1287,12 @@ class App extends React.Component {
     const userPresets = presetsByLayout[layoutKey] || [];
     const activePresetId = this.getActivePresetId();
     const activePreset = this.getActivePreset();
+    const sharedPreset = this.getSharedPreset();
     const savedValues = activePreset ? activePreset.values : getDefaultValues(layoutKey);
     const dirty = this.isDirty();
     const isActiveFactory = isFactoryPresetId(layoutKey, activePresetId);
+    const isActiveShared = activePresetId === SHARED_PRESET_ID && Boolean(sharedPreset);
+    const canDeletePreset = !isActiveFactory && !isActiveShared;
     const LayoutComponent = LAYOUT_COMPONENTS[layoutKey];
     const chipInfo = getChipInfoForLayout(layoutKey);
     const hasHardwareMidi = Boolean(layout.hasHardwareMidi);
@@ -1219,9 +1403,17 @@ class App extends React.Component {
                       ))}
                     </optgroup>
                   )}
+                  {sharedPreset && (
+                    <optgroup label="Shared">
+                      <option value={sharedPreset.id}>
+                        {sharedPreset.name}
+                        {isActiveShared && dirty ? ' *' : ''}
+                      </option>
+                    </optgroup>
+                  )}
                 </select>
               </span>{' '}
-              <span className={`preset-actions${!isActiveFactory ? ' has-delete' : ''}`}>
+              <span className={`preset-actions${canDeletePreset ? ' has-delete' : ''}`}>
                 <button
                   type="button"
                   className="box-button cyan"
@@ -1229,7 +1421,7 @@ class App extends React.Component {
                 >
                   Save As
                 </button>
-                {!isActiveFactory && (
+                {canDeletePreset && (
                   <button
                     type="button"
                     className="box-button"
