@@ -31,16 +31,6 @@ export const DEFAULT_LAYOUT_KEY = 'pss480';
 
 export const LAYOUT_LIST = [
   {
-    key: 'dsr2000',
-    legacyIndex: 1,
-    name: 'Yamaha DSR-1000/2000',
-    hasHardwareMidi: true,
-    params: paramsDsr2000,
-    buildSysex: buildSysexDsr2000,
-    sendSysex: sendSysexDsr2000,
-    sendSysexImmediate: sendSysexDsr2000Immediate,
-  },
-  {
     key: 'pss140',
     legacyIndex: null,
     name: 'Yamaha PSS-140',
@@ -69,6 +59,16 @@ export const LAYOUT_LIST = [
     buildSysex: buildSysexPss480,
     sendSysex: sendSysexPss480,
     sendSysexImmediate: sendSysexPss480Immediate,
+  },
+  {
+    key: 'dsr2000',
+    legacyIndex: 1,
+    name: 'Yamaha DSR-1000/2000',
+    hasHardwareMidi: true,
+    params: paramsDsr2000,
+    buildSysex: buildSysexDsr2000,
+    sendSysex: sendSysexDsr2000,
+    sendSysexImmediate: sendSysexDsr2000Immediate,
   },
   {
     key: 'testbench',
