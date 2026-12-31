@@ -58,6 +58,76 @@ export function detectMultitimbral(events) {
 }
 
 /**
+ * Heuristically identifies the primary melody MIDI channel (0..15, excluding drums ch 9)
+ * for a multitimbral MIDI event list, returning -1 if no melodic notes are present.
+ */
+export function detectLeadChannel(events) {
+  const stats = new Map();
+
+  for (let i = 0; i < events.length; i++) {
+    const ev = events[i];
+    const ch = ev.channel & 0x0f;
+    if (ch === 9) continue;
+
+    if (ev.subtype === SUBTYPE_PROGRAM_CHANGE) {
+      let s = stats.get(ch);
+      if (!s) {
+        s = { ch, program: -1, noteCount: 0, pitchSum: 0, onsetTimes: new Set() };
+        stats.set(ch, s);
+      }
+      if (s.program < 0) s.program = ev.param1 & 0x7f;
+    } else if (ev.subtype === SUBTYPE_NOTE_ON && (ev.param2 || 0) > 0) {
+      let s = stats.get(ch);
+      if (!s) {
+        s = { ch, program: -1, noteCount: 0, pitchSum: 0, onsetTimes: new Set() };
+        stats.set(ch, s);
+      }
+      s.noteCount += 1;
+      s.pitchSum += ev.param1 & 0x7f;
+      s.onsetTimes.add(Math.round((ev.playTime || 0) / 10));
+    }
+  }
+
+  const active = Array.from(stats.values()).filter((s) => s.noteCount > 0);
+  if (active.length === 0) return -1;
+
+  const substantive = active.filter((s) => s.noteCount >= 8);
+  const pool = substantive.length > 0 ? substantive : active;
+  const nonBass = pool.filter((s) => !(s.program >= 32 && s.program <= 39));
+  const candidates = nonBass.length > 0 ? nonBass : pool;
+
+  const programScore = (gm) => {
+    if (gm < 0) return 0;
+    if (gm >= 32 && gm <= 39) return -40; // Bass
+    if ((gm >= 56 && gm <= 87) || gm === 40 || (gm >= 52 && gm <= 54)) return 20; // Brass/Reed/Pipe/Synth Lead/Violin/Voice
+    if (gm >= 48 && gm <= 51) return -8; // String ensemble / pads
+    if (gm >= 88 && gm <= 103) return -8; // Synth pads / FX
+    if (gm >= 0 && gm <= 31) return 6; // Piano/Keys/Organ/Guitar
+    return 0;
+  };
+
+  let bestCh = -1;
+  let bestScore = -Infinity;
+  for (const s of candidates) {
+    const avgPitch = s.pitchSum / s.noteCount;
+    const monoRatio = s.onsetTimes.size / s.noteCount;
+    const activityBonus = Math.min(s.noteCount, 200) * 0.08;
+    const ch0TieBreak = s.ch === 0 ? 2 : 0;
+    const score =
+      programScore(s.program) +
+      (avgPitch - 55) * 0.8 +
+      monoRatio * 24 +
+      activityBonus +
+      ch0TieBreak;
+    if (score > bestScore) {
+      bestScore = score;
+      bestCh = s.ch;
+    }
+  }
+  return bestCh;
+}
+
+/**
  * Converts a midifile event into raw MIDI wire bytes, or null if unsupported/filtered.
  */
 export function midiEventToBytes(
