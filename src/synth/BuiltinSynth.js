@@ -80,6 +80,8 @@ export class BuiltinSynth {
     this.currentValues = null;
     this.pendingQueue = [];
     this.multitimbral = false;
+    this.leadChannel = -1;
+    this.leadOverrideActive = false;
     this.channelGmPrograms = new Int16Array(16).fill(-1);
     this.chorusState = {
       symphonic: 0,
@@ -219,7 +221,7 @@ export class BuiltinSynth {
       return;
     }
     for (let ch = 0; ch < 16; ch++) {
-      if (ch === LIVE_USER_CHANNEL) {
+      if (ch === LIVE_USER_CHANNEL || (this.leadOverrideActive && ch === this.leadChannel)) {
         node.port.postMessage({ type: 'programChange', channel: ch, voiceIndex: -1, transpose: 0 });
         continue;
       }
@@ -231,11 +233,19 @@ export class BuiltinSynth {
     }
   }
 
-  setMultitimbral(enabled) {
+  setMultitimbral(enabled, { leadChannel = -1 } = {}) {
     this.multitimbral = Boolean(enabled);
-    if (!this.multitimbral) {
-      this.resetPrograms();
-    } else {
+    this.leadChannel =
+      this.multitimbral &&
+      Number.isInteger(leadChannel) &&
+      leadChannel >= 0 &&
+      leadChannel < 16 &&
+      leadChannel !== LIVE_USER_CHANNEL
+        ? leadChannel
+        : -1;
+    this.leadOverrideActive = false;
+    this.resetPrograms();
+    if (this.multitimbral) {
       // Reserve channel 15 for live user keyboard playing over multitimbral demos
       this.channelGmPrograms[LIVE_USER_CHANNEL] = -1;
       this.postOrQueue({
@@ -245,6 +255,18 @@ export class BuiltinSynth {
         transpose: 0,
       });
     }
+  }
+
+  overrideLeadWithLivePatch() {
+    if (!this.multitimbral || this.leadChannel < 0) return false;
+    this.leadOverrideActive = true;
+    this.postOrQueue({
+      type: 'programChange',
+      channel: this.leadChannel,
+      voiceIndex: -1,
+      transpose: 0,
+    });
+    return true;
   }
 
   resetPrograms() {
@@ -259,6 +281,9 @@ export class BuiltinSynth {
     if (!this.multitimbral || ch === LIVE_USER_CHANNEL) return;
     const gm = gmProgram & 0x7f;
     this.channelGmPrograms[ch] = gm;
+    if (this.leadOverrideActive && ch === this.leadChannel) {
+      return;
+    }
     const { chipId } = getChipInfoForLayout(this.layoutKey);
     const { voiceIndex, transpose } = mapGmProgramForChip(chipId, gm);
     this.postOrQueue({ type: 'programChange', channel: ch, voiceIndex, transpose });
