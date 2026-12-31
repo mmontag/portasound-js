@@ -36,6 +36,7 @@ import {
   DemoMidiPlayer,
   parseMidiArrayBuffer,
   detectMultitimbral,
+  detectLeadChannel,
 } from './synth/DemoMidiPlayer';
 import {
   DEMO_SONGS,
@@ -383,6 +384,9 @@ class App extends React.Component {
       statusIsError: false,
     });
     this.syncOutputPatch(layoutKey, nextValues);
+    if (this.state.demoPlaying) {
+      this.builtinSynth.overrideLeadWithLivePatch();
+    }
   };
 
   handleDeletePreset = () => {
@@ -454,6 +458,9 @@ class App extends React.Component {
         () => {
           this.persistStore(layoutKey, presetsByLayout, nextActiveByLayout);
           this.syncOutputPatch(layoutKey, nextValues);
+          if (this.state.demoPlaying) {
+            this.builtinSynth.overrideLeadWithLivePatch();
+          }
         }
       );
     });
@@ -613,6 +620,9 @@ class App extends React.Component {
           this.syncOutputPatch(targetLayoutKey, first.values, {
             layoutChanged: targetLayoutKey !== prevLayoutKey,
           });
+          if (this.state.demoPlaying) {
+            this.builtinSynth.overrideLeadWithLivePatch();
+          }
         }
       );
     });
@@ -697,8 +707,9 @@ class App extends React.Component {
       }
 
       const isMultitimbral = detectMultitimbral(events);
+      const leadChannel = isMultitimbral ? detectLeadChannel(events) : -1;
       const name = formatDroppedMidiName(file.name);
-      const droppedDemoSong = { name, buffer, isMultitimbral };
+      const droppedDemoSong = { name, buffer, isMultitimbral, leadChannel };
 
       this.setState(
         {
@@ -864,6 +875,7 @@ class App extends React.Component {
         id: DROPPED_DEMO_SONG_ID,
         name: droppedSong.name,
         mode: droppedSong.isMultitimbral ? 'multitimbral' : 'solo',
+        leadChannel: droppedSong.leadChannel ?? -1,
         buffer: droppedSong.buffer,
       };
     }
@@ -908,7 +920,9 @@ class App extends React.Component {
       await this.builtinSynth.ensureStarted();
       if (playToken !== this.demoPlayToken) return false;
       const isMulti = song.mode === 'multitimbral';
-      this.builtinSynth.setMultitimbral(isMulti);
+      const leadChannel =
+        isMulti && Number.isInteger(song.leadChannel) ? song.leadChannel : -1;
+      this.builtinSynth.setMultitimbral(isMulti, { leadChannel });
 
       const hwOut = this.getMidiOutput();
       const target = hwOut
@@ -1059,6 +1073,9 @@ class App extends React.Component {
       this.setState({ workingValues: nextValues });
 
       this.builtinSynth.applyParam(layoutKey, idx, value, nextValues);
+      if (this.state.demoPlaying) {
+        this.builtinSynth.overrideLeadWithLivePatch();
+      }
       this.sendCurrentSysex(layoutKey, nextValues, false);
     }
   };
@@ -1257,20 +1274,15 @@ class App extends React.Component {
                 Demo<span className="label-desktop-only"> Song</span>:{' '}
               </label>
               <select id="demoSong" value={demoSongId} onChange={this.handleDemoSongChange}>
-                <optgroup label="Multitimbral">
-                  {DEMO_SONGS.filter((song) => song.mode === 'multitimbral').map((song) => (
-                    <option key={song.id} value={song.id}>
-                      {song.name}
-                    </option>
-                  ))}
-                </optgroup>
-                <optgroup label="Solo (Live Patch)">
-                  {DEMO_SONGS.filter((song) => song.mode === 'solo').map((song) => (
-                    <option key={song.id} value={song.id}>
-                      {song.name}
-                    </option>
-                  ))}
-                </optgroup>
+                {Array.from(new Set(DEMO_SONGS.map((song) => song.category))).map((category) => (
+                  <optgroup key={category} label={category}>
+                    {DEMO_SONGS.filter((song) => song.category === category).map((song) => (
+                      <option key={song.id} value={song.id}>
+                        {song.name}
+                      </option>
+                    ))}
+                  </optgroup>
+                ))}
                 {droppedDemoSong && (
                   <optgroup label="Dropped">
                     <option value={DROPPED_DEMO_SONG_ID}>
