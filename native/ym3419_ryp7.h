@@ -17,7 +17,7 @@ class Ym3419Ryp7Synth
 public:
 	static constexpr uint32_t kNumSamples = 11;
 	static constexpr uint32_t kMaxVoices = 12;
-	static constexpr float kBaseSampleRate = 20000.0f;
+	static constexpr float kBaseSampleRate = 23864.0f; // 3.579545 MHz / 150 (measured 0.945 corr vs hardware)
 
 	Ym3419Ryp7Synth();
 

@@ -19,60 +19,60 @@ struct DrumVoiceSpec
 };
 
 // Map General MIDI Channel 10 note (35..81) to YM3419 (RYP7) ROM sample & tuning.
-// xe402a0-611.ic3 sample map:
-//   0: Closed HH (8b)   1: Snare (8b)       2: Clap (8b)        3: Open HH (8b)
-//   4: Crash (8b)       5: Ride (8b)        6: Tom (12b)        7: Kick (12b)
-//   8: Conga (12b)      9: Bongo/Rim (12b) 10: Cowbell (8b)
+// Hardware-verified xe402a0-611.ic3 sample map (from PSS-480 firmware $C3F7/$C402/$C40D/$C418):
+//   0: Kick (12b)       1: Snare (8b)       2: Closed HH (8b)    3: Open HH (8b)
+//   4: Ride (12b)       5: Crash (8b)       6: Hi Conga/Tom (12b) 7: Mid Conga/Tom (12b)
+//   8: High Tom (12b)   9: Low Tom (12b, 0.5x via $1002=0x49)   10: Rimshot/Clave (8b)
 bool lookupGmDrum(uint8_t gm_note, DrumVoiceSpec &out)
 {
 	switch (gm_note)
 	{
-	// Kicks
-	case 35: out = { 7, 0.90f, 1.05f,  0.00f, 0 }; return true; // Acoustic Bass Drum
-	case 36: out = { 7, 0.96f, 1.10f,  0.00f, 0 }; return true; // Bass Drum 1
-	// Rim / Snares / Clap
-	case 37: out = { 9, 1.25f, 0.72f, -0.15f, 0 }; return true; // Side Stick
-	case 38: out = { 1, 1.00f, 0.92f, -0.08f, 0 }; return true; // Acoustic Snare
-	case 39: out = { 2, 1.00f, 0.85f,  0.18f, 0 }; return true; // Hand Clap
-	case 40: out = { 1, 1.08f, 0.94f, -0.08f, 0 }; return true; // Electric Snare
-	// Toms (12-bit sample 6 pitch-shifted across low/mid/high)
-	case 41: out = { 6, 0.78f, 0.95f,  0.32f, 0 }; return true; // Low Floor Tom
-	case 43: out = { 6, 0.88f, 0.95f,  0.22f, 0 }; return true; // High Floor Tom
-	case 45: out = { 6, 1.00f, 0.92f,  0.08f, 0 }; return true; // Low Tom
-	case 47: out = { 6, 1.14f, 0.90f, -0.08f, 0 }; return true; // Low-Mid Tom
-	case 48: out = { 6, 1.28f, 0.88f, -0.22f, 0 }; return true; // Hi-Mid Tom
-	case 50: out = { 6, 1.42f, 0.86f, -0.32f, 0 }; return true; // High Tom
-	// Hi-Hats (choke group 1)
-	case 42: out = { 0, 1.00f, 0.62f, -0.28f, 1 }; return true; // Closed Hi-Hat
-	case 44: out = { 0, 0.86f, 0.56f, -0.28f, 1 }; return true; // Pedal Hi-Hat
-	case 46: out = { 3, 1.00f, 0.64f, -0.28f, 1 }; return true; // Open Hi-Hat
-	// Cymbals
-	case 49: out = { 4, 1.00f, 0.78f, -0.35f, 0 }; return true; // Crash Cymbal 1
-	case 51: out = { 5, 1.00f, 0.72f,  0.32f, 0 }; return true; // Ride Cymbal 1
-	case 52: out = { 4, 1.12f, 0.72f,  0.35f, 0 }; return true; // Chinese Cymbal
-	case 53: out = { 5, 1.22f, 0.70f,  0.32f, 0 }; return true; // Ride Bell
-	case 54: out = { 0, 1.18f, 0.52f,  0.24f, 0 }; return true; // Tambourine
-	case 55: out = { 4, 1.24f, 0.70f, -0.30f, 0 }; return true; // Splash Cymbal
-	case 57: out = { 4, 0.92f, 0.76f,  0.35f, 0 }; return true; // Crash Cymbal 2
-	case 59: out = { 5, 0.94f, 0.70f,  0.30f, 0 }; return true; // Ride Cymbal 2
-	// Cowbell / Latin / Percussion
-	case 56: out = { 10, 1.00f, 0.72f,  0.20f, 0 }; return true; // Cowbell
-	case 60: out = { 9,  1.18f, 0.82f, -0.20f, 0 }; return true; // Hi Bongo
-	case 61: out = { 9,  0.92f, 0.84f,  0.20f, 0 }; return true; // Low Bongo
-	case 62: out = { 8,  1.22f, 0.76f, -0.18f, 0 }; return true; // Mute Hi Conga
-	case 63: out = { 8,  1.08f, 0.84f, -0.18f, 0 }; return true; // Open Hi Conga
-	case 64: out = { 8,  0.86f, 0.86f,  0.18f, 0 }; return true; // Low Conga
-	case 65: out = { 8,  1.32f, 0.82f, -0.24f, 0 }; return true; // High Timbale
-	case 66: out = { 8,  1.02f, 0.84f,  0.24f, 0 }; return true; // Low Timbale
-	case 67: out = { 10, 1.26f, 0.68f,  0.22f, 0 }; return true; // High Agogo
-	case 68: out = { 10, 0.94f, 0.68f,  0.22f, 0 }; return true; // Low Agogo
-	case 69: out = { 0,  1.25f, 0.45f,  0.26f, 0 }; return true; // Cabasa
-	case 70: out = { 0,  1.12f, 0.45f, -0.26f, 0 }; return true; // Maracas
-	case 75: out = { 10, 1.38f, 0.66f,  0.15f, 0 }; return true; // Claves
-	case 76: out = { 10, 1.30f, 0.66f, -0.15f, 0 }; return true; // Hi Wood Block
-	case 77: out = { 10, 1.06f, 0.68f,  0.15f, 0 }; return true; // Low Wood Block
-	case 80: out = { 10, 1.50f, 0.50f,  0.25f, 1 }; return true; // Mute Triangle
-	case 81: out = { 5,  1.45f, 0.52f,  0.25f, 0 }; return true; // Open Triangle
+	// Kicks (S0 12-bit, hardware atten=0, pan=4 center)
+	case 35: out = { 0, 0.94f, 0.96f,  0.00f, 0 }; return true; // Acoustic Bass Drum
+	case 36: out = { 0, 1.00f, 1.00f,  0.00f, 0 }; return true; // Bass Drum 1 (PSS-480 0x0D)
+	// Rim / Snares / Clap (S10 8-bit rim atten=2, S1 8-bit snare atten=0)
+	case 37: out = { 10, 1.00f, 0.72f, -0.15f, 0 }; return true; // Side Stick / Rimshot (PSS-480 0x13)
+	case 38: out = {  1, 1.00f, 1.00f, -0.15f, 0 }; return true; // Acoustic Snare (PSS-480 0x14)
+	case 39: out = {  1, 1.32f, 0.74f,  0.18f, 0 }; return true; // Hand Clap
+	case 40: out = {  1, 1.08f, 1.00f, -0.15f, 0 }; return true; // Electric Snare
+	// Toms (hardware: 0x15 Hi Tom = S8 @ 1.0x, 0x12 Lo Tom = S9 @ 0.5x via $1002=0x49)
+	case 41: out = { 9, 0.44f, 1.00f, -0.55f, 0 }; return true; // Low Floor Tom
+	case 43: out = { 9, 0.48f, 1.00f, -0.50f, 0 }; return true; // High Floor Tom
+	case 45: out = { 9, 0.50f, 1.00f, -0.55f, 0 }; return true; // Low Tom (PSS-480 0x12 -> $1002=0x49)
+	case 47: out = { 8, 0.88f, 1.00f, -0.30f, 0 }; return true; // Low-Mid Tom
+	case 48: out = { 8, 1.00f, 1.00f, -0.15f, 0 }; return true; // Hi-Mid Tom (PSS-480 0x15 -> $1002=0x08)
+	case 50: out = { 7, 1.00f, 0.76f,  0.00f, 0 }; return true; // High Tom (12-bit ROM S7)
+	// Hi-Hats (S2/S3 8-bit, hardware atten=6/7 -> ~0.34/0.30, pan=6, choke group 1)
+	case 42: out = { 2, 1.00f, 0.36f,  0.50f, 1 }; return true; // Closed Hi-Hat (PSS-480 0x19)
+	case 44: out = { 2, 0.88f, 0.32f,  0.50f, 1 }; return true; // Pedal Hi-Hat
+	case 46: out = { 3, 1.00f, 0.34f,  0.50f, 1 }; return true; // Open Hi-Hat (PSS-480 0x1B)
+	// Cymbals (S5 8-bit Crash atten=5 pan=2, S4 12-bit Ride atten=2 pan=1)
+	case 49: out = { 5, 1.00f, 0.50f, -0.35f, 0 }; return true; // Crash Cymbal 1 (PSS-480 0x1C)
+	case 51: out = { 4, 1.00f, 0.80f, -0.55f, 0 }; return true; // Ride Cymbal 1 (PSS-480 0x1F)
+	case 52: out = { 5, 1.12f, 0.48f,  0.35f, 0 }; return true; // Chinese Cymbal
+	case 53: out = { 4, 1.18f, 0.78f, -0.55f, 0 }; return true; // Ride Bell
+	case 54: out = { 2, 1.22f, 0.38f,  0.30f, 0 }; return true; // Tambourine
+	case 55: out = { 5, 1.24f, 0.46f, -0.30f, 0 }; return true; // Splash Cymbal
+	case 57: out = { 5, 0.92f, 0.48f,  0.35f, 0 }; return true; // Crash Cymbal 2
+	case 59: out = { 4, 0.94f, 0.76f,  0.40f, 0 }; return true; // Ride Cymbal 2
+	// Cowbell / Latin / Percussion (12-bit S6/S7 hand drums + 8-bit S10 rim/clave)
+	case 56: out = { 10, 1.08f, 0.70f,  0.20f, 0 }; return true; // Cowbell
+	case 60: out = {  6, 1.18f, 0.72f,  0.35f, 0 }; return true; // Hi Bongo
+	case 61: out = {  7, 1.05f, 0.72f,  0.15f, 0 }; return true; // Low Bongo
+	case 62: out = {  6, 1.00f, 0.70f,  0.45f, 0 }; return true; // Mute Hi Conga
+	case 63: out = {  6, 0.94f, 0.72f,  0.45f, 0 }; return true; // Open Hi Conga
+	case 64: out = {  7, 0.94f, 0.72f,  0.00f, 0 }; return true; // Low Conga
+	case 65: out = {  6, 1.12f, 0.72f, -0.24f, 0 }; return true; // High Timbale
+	case 66: out = {  7, 0.96f, 0.72f,  0.24f, 0 }; return true; // Low Timbale
+	case 67: out = { 10, 1.32f, 0.66f,  0.22f, 0 }; return true; // High Agogo
+	case 68: out = { 10, 1.00f, 0.66f,  0.22f, 0 }; return true; // Low Agogo
+	case 69: out = {  2, 1.26f, 0.36f,  0.26f, 0 }; return true; // Cabasa
+	case 70: out = {  2, 1.14f, 0.36f, -0.26f, 0 }; return true; // Maracas
+	case 75: out = { 10, 1.28f, 0.68f,  0.15f, 0 }; return true; // Claves
+	case 76: out = { 10, 1.20f, 0.68f, -0.15f, 0 }; return true; // Hi Wood Block
+	case 77: out = { 10, 0.95f, 0.68f,  0.15f, 0 }; return true; // Low Wood Block
+	case 80: out = { 10, 1.45f, 0.46f,  0.25f, 1 }; return true; // Mute Triangle
+	case 81: out = {  4, 1.40f, 0.55f,  0.25f, 0 }; return true; // Open Triangle
 	default:
 		return false;
 	}
@@ -123,9 +123,10 @@ bool Ym3419Ryp7Synth::loadRom(const uint8_t *data, uint32_t size)
 		auto &buf = m_samples[s];
 		buf.clear();
 
-		// Samples 6..9 use YM3419 12-bit packed PCM (3 bytes -> 2 signed 12-bit samples).
-		// Samples 0..5 & 10 use 8-bit signed linear PCM.
-		if (s >= 6 && s <= 9)
+		// Samples 0, 4, 6..9 use YM3419 12-bit packed PCM (3 bytes -> 2 signed 12-bit samples).
+		// Samples 1, 2, 3, 5, 10 use 8-bit signed linear PCM.
+		const bool is12Bit = (s == 0 || s == 4 || (s >= 6 && s <= 9));
+		if (is12Bit)
 		{
 			uint32_t pairs = (b - a) / 3u;
 			buf.resize(pairs * 2u);

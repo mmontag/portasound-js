@@ -652,7 +652,7 @@ describe('Built-in ymfm WASM Synth (OPU YM3420 & OPZ YM2414)', () => {
 
     for (const chipId of [0, 1]) {
       mod._synth_set_chip(chipId);
-      for (const gmDrum of [36, 38, 42, 45, 49, 51]) {
+      for (const gmDrum of [36, 37, 38, 42, 45, 48, 49, 51]) {
         mod._synth_panic();
         mod._synth_note_on(9, gmDrum, 115);
         assert.equal(mod._synth_get_active_voices(), 0);
