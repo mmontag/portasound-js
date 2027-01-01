@@ -240,9 +240,9 @@ void Ym2413Synth::generate_rhythm(float &out_mono)
 {
 	m_fm.clock(fm_engine::ALL_CHANNELS);
 	output_data ch_out;
-	// Channels 6 (BD), 7 (HH+SD), 8 (TOM+CYM) in YM2413 rhythm mode
+	// Channels 6 (BD), 7 (HH+SD), 8 (TOM+CYM) route to YM2413 RO pin (data[1]) in rhythm mode
 	m_fm.output(ch_out.clear(), 5, 256, 0x1C0u);
-	out_mono = static_cast<float>(ch_out.data[0]);
+	out_mono = static_cast<float>(ch_out.data[1]);
 }
 
 // ============================================================================
