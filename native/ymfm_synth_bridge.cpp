@@ -32,6 +32,11 @@ void synth_load_bank_voice(uint32_t chip_id, uint32_t voice_idx, const uint8_t *
 	g_engine.loadBankVoice(chip_id, voice_idx, values, count);
 }
 
+uint32_t synth_load_rhythm_rom(const uint8_t *data, uint32_t size)
+{
+	return g_engine.loadRhythmRom(data, size) ? 1u : 0u;
+}
+
 void synth_program_change(uint32_t midi_ch, int32_t bank_voice_idx, int32_t transpose_semitones)
 {
 	g_engine.programChange(

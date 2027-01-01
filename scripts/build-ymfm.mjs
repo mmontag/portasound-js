@@ -32,6 +32,11 @@ const sources = [
     extraFlags: ['-Wno-unused-parameter'],
   },
   {
+    src: path.join(repoRoot, 'native', 'ym3419_ryp7.cpp'),
+    obj: path.join(objDir, 'ym3419_ryp7.o'),
+    extraFlags: ['-Wall', '-Wextra', '-Werror'],
+  },
+  {
     src: path.join(repoRoot, 'native', 'ym3420_opu.cpp'),
     obj: path.join(objDir, 'ym3420_opu.o'),
     extraFlags: ['-Wall', '-Wextra', '-Werror'],
@@ -79,6 +84,7 @@ const exportedFunctions = [
   '_synth_reset',
   '_synth_set_chip',
   '_synth_load_bank_voice',
+  '_synth_load_rhythm_rom',
   '_synth_program_change',
   '_synth_reset_programs',
   '_synth_set_patch',
