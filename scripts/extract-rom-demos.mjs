@@ -471,17 +471,28 @@ const PSS480_ROM_VOICE_TO_GM = {
   85: { gm: 65,  octShift: -12 }, // 32 Alto Sax (sub-octave modM=0 -> written +12 in Jazz Demo)
 };
 
-// PSS-480 PCM drum ID (low 6 bits of tr[0]) -> GM Channel 10 note
+// Hardware-verified PSS-480 PCM drum ID (low 6 bits of tr[hSec]) -> GM Channel 10 note
+// Disassembled from Fixed ROM $C418/$C3F7 (xe418c0-077.ic4):
+//   S0 Kick(12b), S1 Snare(8b), S2 ClosedHH(8b), S3 OpenHH(8b), S4 Ride(12b),
+//   S5 Crash(8b), S8 HighTom(12b), S9 LowTom(12b @ 0.5x via $1002=0x49), S10 Rimshot(8b).
 const PSS480_DRUM_ID_TO_GM = {
-  0x0d: 36, // Bass Drum (Kick)
-  0x12: 45, // Mid Tom
-  0x13: 44, // Pedal Hi-Hat / Low Tom (0x53 in Jazz = Pedal HH)
-  0x14: 38, // Snare Drum (0x54)
-  0x15: 48, // High Tom / Hand Clap (0x55)
-  0x19: 42, // Closed Hi-Hat
-  0x1b: 46, // Open Hi-Hat
-  0x1c: 49, // Crash Cymbal
-  0x1f: 51, // Ride Cymbal (Jazz swing ride)
+  0x06: 38, // Snare Drum (S1)
+  0x0c: 36, // Bass Drum (S0)
+  0x0d: 36, // Bass Drum (S0)
+  0x0e: 37, // Rimshot / Side Stick (S10)
+  0x0f: 45, // Low Tom (S9 @ 0.5x)
+  0x10: 45, // Low Tom (S9 @ 0.5x)
+  0x11: 38, // Snare Drum (S1)
+  0x12: 45, // Low Tom (S9 @ 0.5x via $1002=0x49)
+  0x13: 37, // Rimshot / Side Stick (S10)
+  0x14: 38, // Snare Drum (S1)
+  0x15: 48, // High Tom (S8 @ 1.0x via $1002=0x08)
+  0x19: 42, // Closed Hi-Hat (S2)
+  0x1b: 46, // Open Hi-Hat (S3)
+  0x1c: 49, // Crash Cymbal (S5)
+  0x1d: 49, // Crash Cymbal (S5)
+  0x1e: 51, // Ride Cymbal (S4)
+  0x1f: 51, // Ride Cymbal (S4)
 };
 
 function getPss480Style(rom, styleIdx) {
@@ -489,11 +500,13 @@ function getPss480Style(rom, styleIdx) {
   const a0 = rom[ptrOff] | (rom[ptrOff + 1] << 8) | (rom[ptrOff + 2] << 16) | (rom[ptrOff + 3] << 24);
   const nextOff = 0x10010 + (styleIdx + 1) * 4;
   let a1 = rom[nextOff] | (rom[nextOff + 1] << 8) | (rom[nextOff + 2] << 16) | (rom[nextOff + 3] << 24);
-  if (a1 === 0xffffffff || a1 <= a0 || a1 > rom.length) a1 = Math.min(rom.length, a0 + 980);
+  if (a1 === 0xffffffff || a1 <= a0 || a1 > rom.length) a1 = Math.min(rom.length, a0 + 0x339 + 16 * 31);
   const buf = rom.slice(a0, a1);
   if (buf.length < 0x339) return null;
   const nDrums = buf[0x44];
-  const drumStart = buf.length - nDrums * 31;
+  // Drum tracks ALWAYS start at fixed offset 0x339 (never buf.length - nDrums*31,
+  // which breaks styles with trailing 0xFF padding like Style 111 and final Style 121).
+  const drumStart = 0x339;
   return {
     buf,
     voices: [buf[1], buf[2], buf[3], buf[4], buf[5]],
@@ -652,8 +665,9 @@ function parsePss480AccompTrack(rom, start, end, { startTick = 0, barTicks = 96,
 
 // Sub-beat tick offsets within a 24-tick quarter note for 8 steps/beat (32 steps/bar).
 // Straight styles use exact 3-tick 32nds; swing styles (sw=1) align step 2 -> 8 and step 5 -> 16
-// to match the 2:1 jazz triplet swing of the sequencer melody (0 / 8 / 16 mod 24).
-const SWING_SUB_TICKS = [0, 4, 8, 12, 14, 16, 20, 22];
+// to match the 2:1 jazz triplet swing of the sequencer melody (0 / 8 / 16 mod 24),
+// and step 6 (0x82 ride skip) -> 18 for crisp big-band swing.
+const SWING_SUB_TICKS = [0, 4, 8, 12, 14, 16, 18, 21];
 
 // Exact PSS-480 Bank 3 ($4A3A / file 0xCA3A) 3-voice Auto-Chord voicing lookup ($915C / $958F)
 function lookupPss480ChordVoices(rom, chordMode, chordType, inv, root, romVoice) {
@@ -844,23 +858,24 @@ function renderPss480StyleAccompaniment(rom, timeline, { totalTicks, firstBarTic
         releaseChord(t);
       }
 
-      // Exact PCM Drum Bitmaps on CH 10 (16 steps per bar -> fires on even 32nd steps)
-      if ((step & 1) === 0) {
-        const s16 = step >> 1; // 0..15
-        const drumSec = Math.min(sec, 3); // 4 bars (16 bytes) at tr[10..25]
-        for (let di = 0; di < style.nDrums; di++) {
-          const base = style.drumStart + di * 31;
-          const rawId = style.buf[base];
-          if (rawId === 0 || rawId === 0xff || rawId === 0x7f) continue;
-          const gmDrum = PSS480_DRUM_ID_TO_GM[rawId & 0x3f];
-          if (!gmDrum) continue;
-          const patByte = style.buf[base + 10 + drumSec * 4 + (s16 >> 2)];
-          const bits = (patByte >> (6 - (s16 & 3) * 2)) & 0x03;
-          if (bits !== 0) {
-            const vel = bits === 3 ? 110 : bits === 2 ? 96 : 74;
-            trkDrums.push({ tick: t, bytes: [0x99, gmDrum, vel] });
-            trkDrums.push({ tick: Math.min(totalTicks, t + 6), bytes: [0x89, gmDrum, 0] });
-          }
+      // Exact PCM Drum Bitmaps on CH 10 (Bank 2 $771A / $77BC / $698D):
+      // Each 31-byte drum track at 0x339 + di*31 stores:
+      //   tr[0..4]:  per-section drum ID (hSec 0=Main A/B, 1=Fill 1, 2=Fill 2, 3=Break, 4=Ending)
+      //   tr[5..9]:  per-section beat variation mask
+      //   tr[10..29]: 5 bars x 4 bytes = 1 bit per 32nd-note step (MSB = step 0, LSB = step 7)
+      //               (Main A +10..13, Main B +14..17, Fill 1 +18..21, Fill 2 +22..25, Break +26..29)
+      for (let di = 0; di < style.nDrums; di++) {
+        const base = style.drumStart + di * 31;
+        if (base + 30 >= style.buf.length) break;
+        const rawId = style.buf[base + hSec];
+        if (rawId === 0 || rawId === 0xff || rawId === 0x7f) continue;
+        const gmDrum = PSS480_DRUM_ID_TO_GM[rawId & 0x3f];
+        if (!gmDrum) continue;
+        const patByte = style.buf[base + 10 + sec * 4 + (step >> 3)];
+        if ((patByte & (0x80 >> (step & 7))) !== 0) {
+          const vel = (rawId & 0x40) ? 108 : 100;
+          trkDrums.push({ tick: t, bytes: [0x99, gmDrum, vel] });
+          trkDrums.push({ tick: Math.min(totalTicks, t + 3), bytes: [0x89, gmDrum, 0] });
         }
       }
     }
