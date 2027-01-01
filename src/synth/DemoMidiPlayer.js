@@ -8,7 +8,9 @@ const SUBTYPE_CHANNEL_PRESSURE = 0xd;
 const SUBTYPE_PITCH_BEND = 0xe;
 
 const ONE_PARAM_SUBTYPES = new Set([SUBTYPE_PROGRAM_CHANGE, SUBTYPE_CHANNEL_PRESSURE]);
-const TICK_INTERVAL_MS = 10;
+const TICK_INTERVAL_MS = 20;
+const AUDIO_LOOKAHEAD_SEC = 0.12;
+const AUDIO_START_LEAD_SEC = 0.04;
 const END_TAIL_MS = 400;
 
 /**
@@ -188,7 +190,12 @@ export class DemoMidiPlayer {
     this.position = 0;
     this.trimOffsetMs = 0;
     this.startTime = 0;
+    this.useAudioClock = false;
+    this.startAudioTime = 0;
+    this.lastScheduledAudioTime = 0;
+    this.visualQueue = [];
     this.timerId = null;
+    this.rafId = null;
     this.endTimerId = null;
     this.playing = false;
     this.activeNotes = new Map(); // key: `${ch}:${note}` -> { ch, note }
@@ -229,16 +236,122 @@ export class DemoMidiPlayer {
     this.playing = true;
     this.position = 0;
     this.trimOffsetMs = findLeadingSilenceMs(this.events, { filterDrums: this.filterDrums });
-    this.startTime = performance.now();
+
+    const audioNow =
+      typeof this.target.getAudioTime === 'function' &&
+      typeof this.target.sendAtAudioTime === 'function'
+        ? this.target.getAudioTime()
+        : null;
+
+    if (typeof audioNow === 'number' && Number.isFinite(audioNow)) {
+      this.useAudioClock = true;
+      this.startAudioTime = audioNow + AUDIO_START_LEAD_SEC;
+      this.lastScheduledAudioTime = this.startAudioTime;
+    } else {
+      this.useAudioClock = false;
+      this.startTime = performance.now();
+    }
+
     this.tick();
     if (this.playing) {
       this.timerId = setInterval(() => this.tick(), TICK_INTERVAL_MS);
+      if (this.useAudioClock && typeof requestAnimationFrame === 'function') {
+        this.scheduleVisualFrame();
+      }
     }
     return true;
   }
 
+  scheduleVisualFrame() {
+    if (!this.playing || !this.useAudioClock) return;
+    this.rafId = requestAnimationFrame(() => {
+      this.rafId = null;
+      this.flushVisualQueue();
+      if (this.playing && this.useAudioClock) {
+        this.scheduleVisualFrame();
+      }
+    });
+  }
+
+  flushVisualQueue() {
+    if (!this.useAudioClock || !this.target || this.visualQueue.length === 0) return;
+    const now = this.target.getAudioTime();
+    if (typeof now !== 'number' || !Number.isFinite(now)) return;
+
+    while (this.visualQueue.length > 0 && this.visualQueue[0].atTime <= now) {
+      const cue = this.visualQueue.shift();
+      this.applyVisualNote(cue.isOn, cue.ch, cue.note, cue.vel);
+    }
+  }
+
+  applyVisualNote(isOn, ch, note, vel) {
+    const key = `${ch}:${note}`;
+    if (isOn) {
+      this.activeNotes.set(key, { ch, note });
+      if (this.onNoteOn) this.onNoteOn(note, vel, ch);
+    } else if (this.activeNotes.delete(key) && this.onNoteOff) {
+      this.onNoteOff(note, ch);
+    }
+  }
+
   tick() {
     if (!this.playing || !this.target) return;
+
+    if (this.useAudioClock) {
+      const nowAudio = this.target.getAudioTime();
+      if (typeof nowAudio !== 'number' || !Number.isFinite(nowAudio)) return;
+      const horizonMs = (nowAudio - this.startAudioTime + AUDIO_LOOKAHEAD_SEC) * 1000;
+
+      while (this.position < this.events.length) {
+        const ev = this.events[this.position];
+        const effectiveTime = Math.max(0, (ev.playTime || 0) - this.trimOffsetMs);
+        if (effectiveTime > horizonMs) break;
+        this.position++;
+
+        const bytes = midiEventToBytes(ev, {
+          filterDrums: this.filterDrums,
+          allowProgramChange: this.allowProgramChange,
+        });
+        if (!bytes) continue;
+
+        const eventAudioTime = this.startAudioTime + effectiveTime / 1000;
+        if (eventAudioTime > this.lastScheduledAudioTime) {
+          this.lastScheduledAudioTime = eventAudioTime;
+        }
+
+        try {
+          this.target.sendAtAudioTime(bytes, eventAudioTime);
+        } catch (err) {
+          console.warn('DemoMidiPlayer sendAtAudioTime failed:', err);
+        }
+
+        const statusType = bytes[0] & 0xf0;
+        const ch = bytes[0] & 0x0f;
+        const note = bytes[1];
+        const vel = bytes[2] || 0;
+
+        if (statusType === 0x90 && vel > 0) {
+          this.visualQueue.push({ atTime: eventAudioTime, isOn: true, ch, note, vel });
+        } else if (statusType === 0x80 || (statusType === 0x90 && vel === 0)) {
+          this.visualQueue.push({ atTime: eventAudioTime, isOn: false, ch, note, vel: 0 });
+        }
+      }
+
+      this.flushVisualQueue();
+
+      if (this.position >= this.events.length) {
+        if (this.timerId) {
+          clearInterval(this.timerId);
+          this.timerId = null;
+        }
+        const remainingMs = Math.max(0, (this.lastScheduledAudioTime - nowAudio) * 1000);
+        this.endTimerId = setTimeout(() => {
+          this.endTimerId = null;
+          this.finish();
+        }, remainingMs + END_TAIL_MS);
+      }
+      return;
+    }
 
     const elapsed = performance.now() - this.startTime;
     while (this.position < this.events.length) {
@@ -263,15 +376,11 @@ export class DemoMidiPlayer {
       const ch = bytes[0] & 0x0f;
       const note = bytes[1];
       const vel = bytes[2] || 0;
-      const key = `${ch}:${note}`;
 
       if (statusType === 0x90 && vel > 0) {
-        this.activeNotes.set(key, { ch, note });
-        if (this.onNoteOn) this.onNoteOn(note, vel, ch);
+        this.applyVisualNote(true, ch, note, vel);
       } else if (statusType === 0x80 || (statusType === 0x90 && vel === 0)) {
-        if (this.activeNotes.delete(key) && this.onNoteOff) {
-          this.onNoteOff(note, ch);
-        }
+        this.applyVisualNote(false, ch, note, 0);
       }
     }
 
@@ -321,12 +430,21 @@ export class DemoMidiPlayer {
       clearInterval(this.timerId);
       this.timerId = null;
     }
+    if (this.rafId && typeof cancelAnimationFrame === 'function') {
+      cancelAnimationFrame(this.rafId);
+      this.rafId = null;
+    }
     if (this.endTimerId) {
       clearTimeout(this.endTimerId);
       this.endTimerId = null;
     }
+    this.visualQueue.length = 0;
+    if (this.target && typeof this.target.clearScheduled === 'function') {
+      this.target.clearScheduled();
+    }
     const wasPlaying = this.playing;
     this.playing = false;
+    this.useAudioClock = false;
     this.position = 0;
     this.releaseAllActiveNotes();
     return wasPlaying;

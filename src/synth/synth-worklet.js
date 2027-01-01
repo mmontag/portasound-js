@@ -11,6 +11,8 @@ class YmfmSynthProcessor extends AudioWorkletProcessor {
     this.bufFrames = 0;
     this.patchPtr = 0;
     this.patchCapacity = 0;
+    this.scheduledQueue = [];
+    this.eventSeq = 0;
 
     this.port.onmessage = (event) => {
       const msg = event.data;
@@ -18,11 +20,28 @@ class YmfmSynthProcessor extends AudioWorkletProcessor {
       if (msg.type === 'init') {
         this.initWasm(msg.wasmBinary, msg.rhythmRom);
       } else if (this.ready) {
-        this.handleCommand(msg);
+        this.enqueueOrHandle(msg);
       } else {
         this.pendingMessages.push(msg);
       }
     };
+  }
+
+  enqueueOrHandle(msg) {
+    if (typeof msg.atTime === 'number' && Number.isFinite(msg.atTime)) {
+      const targetFrame = Math.round(msg.atTime * sampleRate);
+      if (targetFrame > currentFrame) {
+        const entry = { frame: targetFrame, seq: ++this.eventSeq, msg };
+        const q = this.scheduledQueue;
+        let idx = q.length;
+        while (idx > 0 && q[idx - 1].frame > targetFrame) {
+          idx--;
+        }
+        q.splice(idx, 0, entry);
+        return;
+      }
+    }
+    this.handleCommand(msg);
   }
 
   async initWasm(wasmBinary, rhythmRom) {
@@ -51,7 +70,7 @@ class YmfmSynthProcessor extends AudioWorkletProcessor {
       this.ready = true;
 
       while (this.pendingMessages.length > 0) {
-        this.handleCommand(this.pendingMessages.shift());
+        this.enqueueOrHandle(this.pendingMessages.shift());
       }
 
       this.port.postMessage({ type: 'ready' });
@@ -93,9 +112,18 @@ class YmfmSynthProcessor extends AudioWorkletProcessor {
         }
         break;
       }
-      case 'programChange':
-        mod._synth_program_change(msg.channel & 0x0f, msg.voiceIndex | 0, msg.transpose | 0);
+      case 'programChange': {
+        const ch = msg.channel & 0x0f;
+        const voiceIdx = msg.voiceIndex | 0;
+        if (voiceIdx < 0 && msg.atTime === undefined && this.scheduledQueue.length > 0) {
+          // Live lead-voice override cancels any lookahead program changes already queued on this channel
+          this.scheduledQueue = this.scheduledQueue.filter(
+            (e) => !(e.msg.type === 'programChange' && (e.msg.channel & 0x0f) === ch)
+          );
+        }
+        mod._synth_program_change(ch, voiceIdx, msg.transpose | 0);
         break;
+      }
       case 'resetPrograms':
         mod._synth_reset_programs();
         break;
@@ -147,13 +175,19 @@ class YmfmSynthProcessor extends AudioWorkletProcessor {
       case 'pitchBend':
         mod._synth_pitch_bend(msg.channel & 0x0f, msg.lsb & 0x7f, msg.msb & 0x7f);
         break;
+      case 'clearScheduled':
+        this.scheduledQueue.length = 0;
+        break;
       case 'allNotesOff':
+        this.scheduledQueue.length = 0;
         mod._synth_all_notes_off();
         break;
       case 'panic':
+        this.scheduledQueue.length = 0;
         mod._synth_panic();
         break;
       case 'reset':
+        this.scheduledQueue.length = 0;
         mod._synth_reset();
         break;
       default:
@@ -176,15 +210,56 @@ class YmfmSynthProcessor extends AudioWorkletProcessor {
     }
 
     this.ensureRenderBuffers(frames);
-    this.mod._synth_render(this.leftPtr, this.rightPtr, frames);
 
-    // Read HEAPF32 fresh after WASM call in case ALLOW_MEMORY_GROWTH resized the buffer.
-    const heap = this.mod.HEAPF32;
-    const leftOffset = this.leftPtr >> 2;
-    const rightOffset = this.rightPtr >> 2;
-    outL.set(heap.subarray(leftOffset, leftOffset + frames));
-    if (outR !== outL) {
-      outR.set(heap.subarray(rightOffset, rightOffset + frames));
+    const q = this.scheduledQueue;
+    if (q.length === 0 || q[0].frame >= currentFrame + frames) {
+      this.mod._synth_render(this.leftPtr, this.rightPtr, frames);
+      const heap = this.mod.HEAPF32;
+      const leftOffset = this.leftPtr >> 2;
+      const rightOffset = this.rightPtr >> 2;
+      outL.set(heap.subarray(leftOffset, leftOffset + frames));
+      if (outR !== outL) {
+        outR.set(heap.subarray(rightOffset, rightOffset + frames));
+      }
+      return true;
+    }
+
+    // Sub-block sample-accurate dispatch across all scheduled events within [currentFrame, blockEnd)
+    const blockStart = currentFrame;
+    const blockEnd = blockStart + frames;
+    let cursor = 0;
+
+    while (q.length > 0 && q[0].frame < blockEnd) {
+      const evOffset = Math.max(0, q[0].frame - blockStart);
+      if (evOffset > cursor) {
+        const chunk = evOffset - cursor;
+        this.mod._synth_render(this.leftPtr, this.rightPtr, chunk);
+        const heap = this.mod.HEAPF32;
+        const leftOffset = this.leftPtr >> 2;
+        const rightOffset = this.rightPtr >> 2;
+        outL.set(heap.subarray(leftOffset, leftOffset + chunk), cursor);
+        if (outR !== outL) {
+          outR.set(heap.subarray(rightOffset, rightOffset + chunk), cursor);
+        }
+        cursor = evOffset;
+      }
+
+      const targetFrame = q[0].frame;
+      while (q.length > 0 && q[0].frame <= targetFrame) {
+        this.handleCommand(q.shift().msg);
+      }
+    }
+
+    if (cursor < frames) {
+      const tail = frames - cursor;
+      this.mod._synth_render(this.leftPtr, this.rightPtr, tail);
+      const heap = this.mod.HEAPF32;
+      const leftOffset = this.leftPtr >> 2;
+      const rightOffset = this.rightPtr >> 2;
+      outL.set(heap.subarray(leftOffset, leftOffset + tail), cursor);
+      if (outR !== outL) {
+        outR.set(heap.subarray(rightOffset, rightOffset + tail), cursor);
+      }
     }
 
     return true;

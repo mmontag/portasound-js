@@ -284,7 +284,7 @@ export class BuiltinSynth {
     }
   }
 
-  programChange(channel, gmProgram) {
+  programChange(channel, gmProgram, atTime = undefined) {
     const ch = channel & 0x0f;
     if (!this.multitimbral || ch === LIVE_USER_CHANNEL) return;
     const gm = gmProgram & 0x7f;
@@ -294,7 +294,9 @@ export class BuiltinSynth {
     }
     const { chipId } = getChipInfoForLayout(this.layoutKey);
     const { voiceIndex, transpose } = mapGmProgramForChip(chipId, gm);
-    this.postOrQueue({ type: 'programChange', channel: ch, voiceIndex, transpose });
+    const msg = { type: 'programChange', channel: ch, voiceIndex, transpose };
+    if (atTime !== undefined) msg.atTime = atTime;
+    this.postOrQueue(msg);
   }
 
   setLayout(layoutKey, values) {
@@ -411,24 +413,42 @@ export class BuiltinSynth {
     this.workletNode.port.postMessage({ type: 'writeReg', chipId, addr, data });
   }
 
-  noteOn(note, velocity = 100, channel = LIVE_USER_CHANNEL) {
+  getAudioTime() {
+    return this.audioContext ? this.audioContext.currentTime : null;
+  }
+
+  clearScheduled() {
+    if (this.workletNode) {
+      this.workletNode.port.postMessage({ type: 'clearScheduled' });
+    }
+  }
+
+  noteOn(note, velocity = 100, channel = LIVE_USER_CHANNEL, atTime = undefined) {
     this.ensureStarted().catch(() => {});
-    this.postOrQueue({ type: 'noteOn', channel, note, velocity });
+    const msg = { type: 'noteOn', channel, note, velocity };
+    if (atTime !== undefined) msg.atTime = atTime;
+    this.postOrQueue(msg);
   }
 
-  noteOff(note, channel = LIVE_USER_CHANNEL) {
+  noteOff(note, channel = LIVE_USER_CHANNEL, atTime = undefined) {
     if (!this.workletNode && this.pendingQueue.length === 0) return;
-    this.postOrQueue({ type: 'noteOff', channel, note });
+    const msg = { type: 'noteOff', channel, note };
+    if (atTime !== undefined) msg.atTime = atTime;
+    this.postOrQueue(msg);
   }
 
-  controlChange(cc, value, channel = LIVE_USER_CHANNEL) {
+  controlChange(cc, value, channel = LIVE_USER_CHANNEL, atTime = undefined) {
     if (!this.workletNode && cc !== 64 && cc !== 66) return;
-    this.postOrQueue({ type: 'cc', channel, cc, value });
+    const msg = { type: 'cc', channel, cc, value };
+    if (atTime !== undefined) msg.atTime = atTime;
+    this.postOrQueue(msg);
   }
 
-  pitchBend(lsb, msb, channel = LIVE_USER_CHANNEL) {
+  pitchBend(lsb, msb, channel = LIVE_USER_CHANNEL, atTime = undefined) {
     if (!this.workletNode) return;
-    this.postOrQueue({ type: 'pitchBend', channel, lsb, msb });
+    const msg = { type: 'pitchBend', channel, lsb, msb };
+    if (atTime !== undefined) msg.atTime = atTime;
+    this.postOrQueue(msg);
   }
 
   allNotesOff() {
@@ -448,9 +468,20 @@ export class BuiltinSynth {
   }
 
   /**
+   * Sample-accurate AudioContext-clocked MIDI dispatch used by DemoMidiPlayer.
+   */
+  sendAtAudioTime(data, audioTime) {
+    this._dispatchMidiBytes(data, audioTime);
+  }
+
+  /**
    * Virtual MIDIOutput-compatible send(bytes) method for DemoMidiPlayer & WebMIDI input forwarding.
    */
   send(data) {
+    this._dispatchMidiBytes(data, undefined);
+  }
+
+  _dispatchMidiBytes(data, atTime) {
     if (!data || data.length === 0) return;
     const status = data[0];
     if (status >= 0xf0) return; // Ignore SysEx / system messages
@@ -463,22 +494,22 @@ export class BuiltinSynth {
     switch (msgType) {
       case 0x90: // Note On (vel 0 == Note Off)
         if (d2 > 0) {
-          this.noteOn(d1, d2, channel);
+          this.noteOn(d1, d2, channel, atTime);
         } else {
-          this.noteOff(d1, channel);
+          this.noteOff(d1, channel, atTime);
         }
         break;
       case 0x80: // Note Off
-        this.noteOff(d1, channel);
+        this.noteOff(d1, channel, atTime);
         break;
       case 0xb0: // Control Change
-        this.controlChange(d1, d2, channel);
+        this.controlChange(d1, d2, channel, atTime);
         break;
       case 0xc0: // Program Change
-        this.programChange(channel, d1);
+        this.programChange(channel, d1, atTime);
         break;
       case 0xe0: // Pitch Bend
-        this.pitchBend(d1, d2, channel);
+        this.pitchBend(d1, d2, channel, atTime);
         break;
       default:
         break;

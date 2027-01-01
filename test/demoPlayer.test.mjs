@@ -275,4 +275,57 @@ describe('DemoMidiPlayer, silence trimming & GM voice mapping', () => {
     const noteOffs = sent.filter((b) => (b[0] & 0xf0) === 0x80).map((b) => b[1]).sort();
     assert.deepEqual(noteOffs, [60, 64]);
   });
+
+  it('uses AudioContext lookahead scheduling when target provides getAudioTime/sendAtAudioTime', () => {
+    let audioClock = 10.0;
+    const scheduled = [];
+    const lit = new Set();
+    let cleared = false;
+
+    const player = new DemoMidiPlayer({
+      onNoteOn: (note) => lit.add(note),
+      onNoteOff: (note) => lit.delete(note),
+    });
+    player.setTarget(
+      {
+        getAudioTime: () => audioClock,
+        sendAtAudioTime: (bytes, atTime) => scheduled.push({ bytes, atTime }),
+        clearScheduled: () => {
+          cleared = true;
+        },
+        send: () => {},
+        allNotesOff: () => {},
+      },
+      { filterDrums: false, allowProgramChange: true }
+    );
+
+    player.events = [
+      { playTime: 0, subtype: 0x9, channel: 9, param1: 36, param2: 100 },
+      { playTime: 60, subtype: 0x9, channel: 9, param1: 42, param2: 96 },
+      { playTime: 500, subtype: 0x9, channel: 0, param1: 60, param2: 110 },
+      { playTime: 600, subtype: 0x8, channel: 0, param1: 60, param2: 0 },
+    ];
+
+    assert.equal(player.play(), true);
+    try {
+      // At t=10.0 (startAudioTime=10.04, lookahead=0.12 -> horizon 80ms), events at 0ms and 60ms are pre-scheduled
+      assert.equal(scheduled.length, 2);
+      assert.ok(Math.abs(scheduled[0].atTime - 10.04) < 1e-6);
+      assert.ok(Math.abs(scheduled[1].atTime - 10.10) < 1e-6);
+      // Visual highlight waits until audioClock reaches the scheduled time
+      assert.equal(lit.size, 0);
+
+      // Advance audio clock to 10.55 (horizon 630ms) -> 500ms & 600ms events are pre-scheduled with exact timestamps
+      audioClock = 10.55;
+      player.tick();
+      assert.equal(scheduled.length, 4);
+      assert.ok(Math.abs(scheduled[2].atTime - 10.54) < 1e-6);
+      assert.ok(Math.abs(scheduled[3].atTime - 10.64) < 1e-6);
+      assert.ok(lit.has(36) && lit.has(42) && lit.has(60));
+    } finally {
+      player.stop();
+    }
+    assert.equal(cleared, true);
+    assert.equal(lit.size, 0);
+  });
 });
