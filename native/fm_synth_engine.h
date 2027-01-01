@@ -6,6 +6,7 @@
 #include <array>
 #include <cstdint>
 
+#include "ym3419_ryp7.h"
 #include "ym3420_opu.h"
 #include "ymfm.h"
 #include "ymfm_opl.h"
@@ -61,6 +62,7 @@ public:
 	void reset_all();
 	void write_reg(uint8_t addr, uint8_t data);
 	void generate_stereo(const float *pan_left, const float *pan_right, float &out_l, float &out_r);
+	void generate_rhythm(float &out_mono);
 	bool is_channel_active(uint32_t ch) const;
 };
 
@@ -74,6 +76,7 @@ public:
 	void reset_all();
 	void write_reg(uint8_t addr, uint8_t data);
 	void generate_stereo(const float *pan_left, const float *pan_right, float &out_l, float &out_r);
+	void generate_rhythm(float &out_mono);
 	bool is_channel_active(uint32_t ch) const;
 };
 
@@ -138,6 +141,7 @@ public:
 	// Multitimbral ROM bank & per-channel program assignment
 	// bank_voice_idx < 0 selects the live editor patch (-1).
 	void loadBankVoice(uint32_t chip_id, uint32_t voice_idx, const uint8_t *values, uint32_t count);
+	bool loadRhythmRom(const uint8_t *data, uint32_t size);
 	void programChange(uint8_t midi_ch, int16_t bank_voice_idx, int8_t transpose_semitones);
 	void resetPrograms();
 
@@ -344,13 +348,23 @@ private:
 	void opllFxAdvanceStep(uint32_t slot_idx);
 	void opllFxOnTimerZero(uint32_t slot_idx);
 
+	// OPLL (YM2413) silicon FM rhythm helpers (dedicated chip instance)
+	void initOpllRhythm();
+	void triggerOpllRhythm(uint8_t gm_note, uint8_t velocity);
+	void releaseOpllRhythm(uint8_t gm_note);
+
 	// Resampler step
-	void stepChipSample(float &out_l, float &out_r);
+	void stepChipSample(float &out_l, float &out_r, float &rhy_l, float &rhy_r);
 
 	SynthYmfmInterface m_intf;
 	std::array<ym3420, OPU_CHIP_COUNT> m_opu;
 	std::array<Ym2414Synth, OPZ_CHIP_COUNT> m_opz;
 	std::array<Ym2413Synth, OPLL_CHIP_COUNT> m_opll;
+	Ym2413Synth m_opllRhythm;
+	Ym3419Ryp7Synth m_ryp7;
+	uint8_t m_opllRhythmMask;
+	std::array<uint8_t, 5> m_opllRhythmAtten; // 0=BD, 1=HH, 2=SD, 3=TOM, 4=CYM
+	bool m_opllRhythmActive;
 
 	uint32_t m_activeChip;
 	uint32_t m_hostSampleRate;
@@ -388,6 +402,10 @@ private:
 	float m_prevR;
 	float m_currL;
 	float m_currR;
+	float m_prevRhyL;
+	float m_prevRhyR;
+	float m_currRhyL;
+	float m_currRhyR;
 
 	// Post-synth MN3206 Stereo Symphonic BBD, Unison, and Portamento settings
 	BbdSymphonicChorus m_symphonic;

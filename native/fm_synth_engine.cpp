@@ -236,6 +236,15 @@ void Ym2413Synth::generate_stereo(const float *pan_left, const float *pan_right,
 	out_r = sum_r;
 }
 
+void Ym2413Synth::generate_rhythm(float &out_mono)
+{
+	m_fm.clock(fm_engine::ALL_CHANNELS);
+	output_data ch_out;
+	// Channels 6 (BD), 7 (HH+SD), 8 (TOM+CYM) in YM2413 rhythm mode
+	m_fm.output(ch_out.clear(), 5, 256, 0x1C0u);
+	out_mono = static_cast<float>(ch_out.data[0]);
+}
+
 // ============================================================================
 // BbdSymphonicChorus (Yamaha PSS-270 MN3206 / MN3102 / NJM4558 Stereo Symphonic)
 // ============================================================================
@@ -423,6 +432,10 @@ FmSynthEngine::FmSynthEngine()
 	: m_opu{ ym3420(m_intf), ym3420(m_intf) },
 	  m_opz{ Ym2414Synth(m_intf), Ym2414Synth(m_intf) },
 	  m_opll{ Ym2413Synth(m_intf), Ym2413Synth(m_intf), Ym2413Synth(m_intf) },
+	  m_opllRhythm(m_intf),
+	  m_opllRhythmMask(0),
+	  m_opllRhythmAtten{ 0, 2, 0, 1, 2 },
+	  m_opllRhythmActive(false),
 	  m_activeChip(CHIP_OPU),
 	  m_hostSampleRate(48000),
 	  m_opuBankLoaded{},
@@ -440,6 +453,10 @@ FmSynthEngine::FmSynthEngine()
 	  m_prevR(0.0f),
 	  m_currL(0.0f),
 	  m_currR(0.0f),
+	  m_prevRhyL(0.0f),
+	  m_prevRhyR(0.0f),
+	  m_currRhyL(0.0f),
+	  m_currRhyR(0.0f),
 	  m_unisonEnabled(false),
 	  m_unisonDetuneCents(5),
 	  m_portamentoEnabled(false),
@@ -467,6 +484,7 @@ void FmSynthEngine::init(uint32_t host_sample_rate)
 {
 	m_hostSampleRate = (host_sample_rate >= 8000 && host_sample_rate <= 192000) ? host_sample_rate : 48000;
 	m_symphonic.init(m_hostSampleRate);
+	m_ryp7.init(m_hostSampleRate);
 	updateSampleRateTiming();
 	reset();
 }
@@ -493,6 +511,8 @@ void FmSynthEngine::reset()
 	for (auto &chip : m_opu) chip.reset();
 	for (auto &chip : m_opz) chip.reset_all();
 	for (auto &chip : m_opll) chip.reset_all();
+	initOpllRhythm();
+	m_ryp7.reset();
 	resetMidiChannels();
 	resetVoices();
 
@@ -505,6 +525,7 @@ void FmSynthEngine::reset()
 	m_lastWrittenAmd = 255;
 	m_resamplePhase = 0.0;
 	m_prevL = m_prevR = m_currL = m_currR = 0.0f;
+	m_prevRhyL = m_prevRhyR = m_currRhyL = m_currRhyR = 0.0f;
 	m_symphonic.reset();
 
 	applyFullPatchToChip();
@@ -525,6 +546,7 @@ void FmSynthEngine::setChip(uint32_t chip_id)
 		m_opllFxSampleAccum = 0.0;
 		m_resamplePhase = 0.0;
 		m_prevL = m_prevR = m_currL = m_currR = 0.0f;
+		m_prevRhyL = m_prevRhyR = m_currRhyL = m_currRhyR = 0.0f;
 		for (auto &v : m_voices)
 			v.loadedProgram = -2;
 	}
@@ -552,6 +574,11 @@ void FmSynthEngine::loadBankVoice(uint32_t chip_id, uint32_t voice_idx, const ui
 			m_opzBank[voice_idx][i] = values[i];
 		m_opzBankLoaded[voice_idx] = true;
 	}
+}
+
+bool FmSynthEngine::loadRhythmRom(const uint8_t *data, uint32_t size)
+{
+	return m_ryp7.loadRom(data, size);
 }
 
 void FmSynthEngine::programChange(uint8_t midi_ch, int16_t bank_voice_idx, int8_t transpose_semitones)
@@ -2173,6 +2200,124 @@ void FmSynthEngine::tickFirmware()
 }
 
 // ============================================================================
+// YM2413 (OPLL) Silicon FM Rhythm Engine (Dedicated Chip Instance)
+// ============================================================================
+
+void FmSynthEngine::initOpllRhythm()
+{
+	m_opllRhythm.reset_all();
+	m_opllRhythmMask = 0;
+	m_opllRhythmActive = false;
+	m_opllRhythmAtten = { 0, 2, 0, 1, 2 }; // BD, HH, SD, TOM, CYM
+
+	// YM2413 Application Manual standard rhythm channel F-num & Block setup:
+	//   ch 6 (BD):      F-num = 0x120 (288), Block = 2
+	//   ch 7 (HH / SD): F-num = 0x150 (336), Block = 2
+	//   ch 8 (TOM/CYM): F-num = 0x1C0 (448), Block = 0
+	m_opllRhythm.write_reg(0x16, 0x20);
+	m_opllRhythm.write_reg(0x26, 0x05);
+	m_opllRhythm.write_reg(0x17, 0x50);
+	m_opllRhythm.write_reg(0x27, 0x05);
+	m_opllRhythm.write_reg(0x18, 0xC0);
+	m_opllRhythm.write_reg(0x28, 0x01);
+
+	m_opllRhythm.write_reg(0x36, m_opllRhythmAtten[0]);
+	m_opllRhythm.write_reg(0x37, static_cast<uint8_t>((m_opllRhythmAtten[1] << 4) | m_opllRhythmAtten[2]));
+	m_opllRhythm.write_reg(0x38, static_cast<uint8_t>((m_opllRhythmAtten[3] << 4) | m_opllRhythmAtten[4]));
+	m_opllRhythm.write_reg(0x0E, 0x20); // Enable 5-voice FM rhythm mode
+}
+
+void FmSynthEngine::triggerOpllRhythm(uint8_t gm_note, uint8_t velocity)
+{
+	uint8_t bit = 0;
+	uint8_t vol_idx = 0;
+	int tom_fnum = -1;
+	int tom_block = 0;
+
+	switch (gm_note)
+	{
+	case 35:
+	case 36:
+		bit = 0x10; vol_idx = 0; // Bass Drum
+		break;
+	case 37:
+	case 38:
+	case 39:
+	case 40:
+		bit = 0x08; vol_idx = 2; // Snare / Rim / Clap
+		break;
+	case 41: bit = 0x04; vol_idx = 3; tom_fnum = 0x150; tom_block = 0; break; // Low Floor Tom
+	case 43: bit = 0x04; vol_idx = 3; tom_fnum = 0x180; tom_block = 0; break; // High Floor Tom
+	case 45: bit = 0x04; vol_idx = 3; tom_fnum = 0x1C0; tom_block = 0; break; // Low Tom
+	case 47: bit = 0x04; vol_idx = 3; tom_fnum = 0x110; tom_block = 1; break; // Low-Mid Tom
+	case 48: bit = 0x04; vol_idx = 3; tom_fnum = 0x140; tom_block = 1; break; // Hi-Mid Tom
+	case 50: bit = 0x04; vol_idx = 3; tom_fnum = 0x180; tom_block = 1; break; // High Tom
+	case 60: case 61: case 62: case 63: case 64:
+	case 65: case 66: case 67: case 68: case 75: case 76: case 77:
+		bit = 0x04; vol_idx = 3; tom_fnum = 0x160; tom_block = 1; break; // Latin / Percussion -> Tom
+	case 49: case 51: case 52: case 53: case 55: case 57: case 59: case 81:
+		bit = 0x02; vol_idx = 4; // Top Cymbal / Crash / Ride
+		break;
+	case 42: case 44: case 46: case 54: case 56: case 69: case 70: case 80:
+		bit = 0x01; vol_idx = 1; // High-Hat / Tambourine / Shaker
+		break;
+	default:
+		return;
+	}
+
+	if (tom_fnum >= 0)
+	{
+		m_opllRhythm.write_reg(0x18, static_cast<uint8_t>(tom_fnum & 0xFF));
+		m_opllRhythm.write_reg(0x28, static_cast<uint8_t>(((tom_block & 0x07) << 1) | ((tom_fnum >> 8) & 0x01)));
+	}
+
+	// Velocity (1..127) -> YM2413 4-bit attenuation (0 = loudest, 7 = softest ghost hit)
+	uint8_t atten = clampU8((127 - static_cast<int>(velocity)) / 18, 0, 7);
+	if (vol_idx == 1 || vol_idx == 4)
+		atten = clampU8(static_cast<int>(atten) + 1, 0, 15); // Keep HH/CYM slightly tamed
+	m_opllRhythmAtten[vol_idx] = atten;
+
+	if (vol_idx == 0)
+		m_opllRhythm.write_reg(0x36, m_opllRhythmAtten[0]);
+	else if (vol_idx == 1 || vol_idx == 2)
+		m_opllRhythm.write_reg(0x37, static_cast<uint8_t>((m_opllRhythmAtten[1] << 4) | m_opllRhythmAtten[2]));
+	else
+		m_opllRhythm.write_reg(0x38, static_cast<uint8_t>((m_opllRhythmAtten[3] << 4) | m_opllRhythmAtten[4]));
+
+	// Pulse bit low->high so rapid consecutive hits always trigger a fresh YM2413 EG attack
+	m_opllRhythmMask &= static_cast<uint8_t>(~bit);
+	m_opllRhythm.write_reg(0x0E, static_cast<uint8_t>(0x20u | m_opllRhythmMask));
+	m_opllRhythmMask |= bit;
+	m_opllRhythm.write_reg(0x0E, static_cast<uint8_t>(0x20u | m_opllRhythmMask));
+	m_opllRhythmActive = true;
+}
+
+void FmSynthEngine::releaseOpllRhythm(uint8_t gm_note)
+{
+	uint8_t bit = 0;
+	switch (gm_note)
+	{
+	case 35: case 36: bit = 0x10; break;
+	case 37: case 38: case 39: case 40: bit = 0x08; break;
+	case 41: case 43: case 45: case 47: case 48: case 50:
+	case 60: case 61: case 62: case 63: case 64: case 65:
+	case 66: case 67: case 68: case 75: case 76: case 77:
+		bit = 0x04; break;
+	case 49: case 51: case 52: case 53: case 55: case 57: case 59: case 81:
+		bit = 0x02; break;
+	case 42: case 44: case 46: case 54: case 56: case 69: case 70: case 80:
+		bit = 0x01; break;
+	default:
+		return;
+	}
+	if (m_opllRhythmMask & bit)
+	{
+		m_opllRhythmMask &= static_cast<uint8_t>(~bit);
+		m_opllRhythm.write_reg(0x0E, static_cast<uint8_t>(0x20u | m_opllRhythmMask));
+	}
+}
+
+// ============================================================================
 // MIDI Event Handlers
 // ============================================================================
 
@@ -2185,6 +2330,15 @@ void FmSynthEngine::noteOn(uint8_t midi_ch, uint8_t note, uint8_t velocity)
 	if (velocity == 0)
 	{
 		noteOff(midi_ch, note);
+		return;
+	}
+
+	if (midi_ch == 9)
+	{
+		if (m_activeChip == CHIP_OPLL)
+			triggerOpllRhythm(note, velocity);
+		else
+			m_ryp7.triggerGmNote(note, velocity);
 		return;
 	}
 
@@ -2355,6 +2509,12 @@ void FmSynthEngine::noteOff(uint8_t midi_ch, uint8_t note)
 {
 	midi_ch &= 0x0F;
 	note &= 0x7F;
+	if (midi_ch == 9)
+	{
+		if (m_activeChip == CHIP_OPLL)
+			releaseOpllRhythm(note);
+		return;
+	}
 	auto &mc = m_midiChannels[midi_ch];
 
 	if (isMonoModeForChannel(midi_ch))
@@ -2614,6 +2774,12 @@ void FmSynthEngine::allNotesOff()
 		if (m_voices[i].state == VoiceState::Active || m_voices[i].state == VoiceState::Sustained)
 			releaseVoiceSlot(i);
 	}
+	if (m_opllRhythmMask != 0)
+	{
+		m_opllRhythmMask = 0;
+		m_opllRhythm.write_reg(0x0E, 0x20);
+	}
+	m_ryp7.allNotesOff();
 }
 
 void FmSynthEngine::panic()
@@ -2632,6 +2798,9 @@ void FmSynthEngine::panic()
 		m_voices[i].state = VoiceState::Free;
 		dampVoiceSlot(i);
 	}
+	initOpllRhythm();
+	m_ryp7.allNotesOff();
+	m_prevRhyL = m_prevRhyR = m_currRhyL = m_currRhyR = 0.0f;
 }
 
 uint32_t FmSynthEngine::getActiveVoiceCount() const
@@ -2652,8 +2821,11 @@ uint32_t FmSynthEngine::getActiveVoiceCount() const
 // Sample Generation & Linear Resampling
 // ============================================================================
 
-void FmSynthEngine::stepChipSample(float &out_l, float &out_r)
+void FmSynthEngine::stepChipSample(float &out_l, float &out_r, float &rhy_l, float &rhy_r)
 {
+	rhy_l = 0.0f;
+	rhy_r = 0.0f;
+
 	m_tickSampleAccum += 1.0;
 	if (m_tickSampleAccum >= m_chipSamplesPerMs)
 	{
@@ -2687,6 +2859,16 @@ void FmSynthEngine::stepChipSample(float &out_l, float &out_r)
 		static constexpr float kOpllGain = 1.0f / 384.0f;
 		out_l = softClip(total_l * kOpllGain);
 		out_r = softClip(total_r * kOpllGain);
+
+		if (m_opllRhythmActive)
+		{
+			float rm = 0.0f;
+			m_opllRhythm.generate_rhythm(rm);
+			// OPLL rhythm channels output at 2x scale in ymfm; balance cleanly under melody
+			float r = rm * (0.48f / 384.0f);
+			rhy_l = r;
+			rhy_r = r;
+		}
 
 		for (uint32_t i = 0; i < OPLL_VOICES; i++)
 		{
@@ -2746,6 +2928,10 @@ void FmSynthEngine::stepChipSample(float &out_l, float &out_r)
 
 void FmSynthEngine::render(float *out_left, float *out_right, uint32_t num_frames)
 {
+	const auto &rhy_mc = m_midiChannels[9];
+	const float rhy_vol = (static_cast<float>(rhy_mc.volume) / 100.0f) *
+	                      (static_cast<float>(rhy_mc.expression) / 127.0f);
+
 	for (uint32_t i = 0; i < num_frames; i++)
 	{
 		while (m_resamplePhase >= 1.0)
@@ -2753,15 +2939,33 @@ void FmSynthEngine::render(float *out_left, float *out_right, uint32_t num_frame
 			m_resamplePhase -= 1.0;
 			m_prevL = m_currL;
 			m_prevR = m_currR;
-			stepChipSample(m_currL, m_currR);
+			m_prevRhyL = m_currRhyL;
+			m_prevRhyR = m_currRhyR;
+			stepChipSample(m_currL, m_currR, m_currRhyL, m_currRhyR);
 		}
 
 		float frac = static_cast<float>(m_resamplePhase);
 		float out_l = m_prevL + (m_currL - m_prevL) * frac;
 		float out_r = m_prevR + (m_currR - m_prevR) * frac;
 		m_symphonic.process(out_l, out_r);
-		out_left[i] = out_l;
-		out_right[i] = out_r;
+
+		// Mix rhythm section post-chorus (matches real PSS-270/480 hardware signal path)
+		float rl = 0.0f, rr = 0.0f;
+		if (m_activeChip == CHIP_OPLL)
+		{
+			rl = (m_prevRhyL + (m_currRhyL - m_prevRhyL) * frac) * rhy_vol;
+			rr = (m_prevRhyR + (m_currRhyR - m_prevRhyR) * frac) * rhy_vol;
+		}
+		else
+		{
+			m_ryp7.renderSample(rl, rr);
+			float g = 0.62f * rhy_vol;
+			rl *= g;
+			rr *= g;
+		}
+
+		out_left[i] = softClip(out_l + rl);
+		out_right[i] = softClip(out_r + rr);
 
 		m_resamplePhase += m_resampleStep;
 	}
