@@ -620,4 +620,64 @@ describe('Built-in ymfm WASM Synth (OPU YM3420 & OPZ YM2414)', () => {
     const instantHz = estimateHz(instant.left, 48000, 960);
     assert.ok(Math.abs(instantHz - 220.0) < 3.0, `Expected instant 220 Hz with portamento off, got ${instantHz}`);
   });
+
+  it('synthesizes YM2413 (OPLL) silicon FM rhythm and YM3419 (RYP7) 8-bit/12-bit PCM rhythm on MIDI CH 10', async () => {
+    const mod = await createTestSynth(48000);
+
+    // 1. OPLL (YM2413) built-in 5-voice silicon FM rhythm (no ROM needed, zero melodic voice stealing)
+    mod._synth_set_chip(2);
+    for (const gmDrum of [36, 38, 42, 45, 49]) {
+      mod._synth_panic();
+      mod._synth_note_on(9, gmDrum, 115);
+      assert.equal(mod._synth_get_active_voices(), 0, 'CH 10 rhythm should not steal melodic voices');
+      const out = renderStereo(mod, 4800);
+      let maxAbs = 0;
+      for (let i = 0; i < out.left.length; i++) {
+        assert.ok(Number.isFinite(out.left[i]) && Number.isFinite(out.right[i]));
+        maxAbs = Math.max(maxAbs, Math.abs(out.left[i]));
+      }
+      assert.ok(rms(out.left, 0) > 0.005, `Expected audible OPLL FM rhythm for GM ${gmDrum}`);
+      assert.ok(maxAbs <= 1.0, `Expected soft-clipped OPLL rhythm peak <= 1.0, got ${maxAbs}`);
+      mod._synth_note_off(9, gmDrum);
+    }
+
+    // 2. YM3419 (RYP7) PCM rhythm from bundled 128 KB PSS-480 ROM on OPU & OPZ
+    const romPath = path.join(repoRoot, 'public', 'synth', 'pss480-ryp7.bin');
+    const romBytes = fs.readFileSync(romPath);
+    const romPtr = mod._malloc(romBytes.length);
+    mod.HEAPU8.set(romBytes, romPtr);
+    const loaded = mod._synth_load_rhythm_rom(romPtr, romBytes.length);
+    mod._free(romPtr);
+    assert.equal(loaded, 1, 'pss480-ryp7.bin should load cleanly into YM3419 RYP7 engine');
+
+    for (const chipId of [0, 1]) {
+      mod._synth_set_chip(chipId);
+      for (const gmDrum of [36, 38, 42, 45, 49, 51]) {
+        mod._synth_panic();
+        mod._synth_note_on(9, gmDrum, 115);
+        assert.equal(mod._synth_get_active_voices(), 0);
+        const out = renderStereo(mod, 4800);
+        let maxAbs = 0;
+        for (let i = 0; i < out.left.length; i++) {
+          assert.ok(Number.isFinite(out.left[i]) && Number.isFinite(out.right[i]));
+          maxAbs = Math.max(maxAbs, Math.abs(out.left[i]), Math.abs(out.right[i]));
+        }
+        assert.ok(
+          rms(out.left, 0) > 0.015 || rms(out.right, 0) > 0.015,
+          `Expected audible RYP7 PCM drum for GM ${gmDrum} on chip ${chipId}`
+        );
+        assert.ok(maxAbs <= 1.0);
+      }
+    }
+
+    // 3. Hi-hat choke group: Closed HH (42) chokes ringing Open HH (46)
+    mod._synth_set_chip(0);
+    mod._synth_panic();
+    mod._synth_note_on(9, 46, 120); // Open HH (~0.45s tail)
+    renderStereo(mod, 2400);        // 50 ms
+    mod._synth_note_on(9, 42, 120); // Closed HH (~0.09s) chokes Open HH
+    renderStereo(mod, 7200);        // 150 ms -> both choked Open HH and short Closed HH finished
+    const tail = renderStereo(mod, 2400);
+    assert.ok(rms(tail.left, 0) < 0.002, `Expected choked hi-hat tail to be silent, got ${rms(tail.left, 0)}`);
+  });
 });
