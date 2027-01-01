@@ -16,7 +16,7 @@ class YmfmSynthProcessor extends AudioWorkletProcessor {
       const msg = event.data;
       if (!msg || typeof msg !== 'object') return;
       if (msg.type === 'init') {
-        this.initWasm(msg.wasmBinary);
+        this.initWasm(msg.wasmBinary, msg.rhythmRom);
       } else if (this.ready) {
         this.handleCommand(msg);
       } else {
@@ -25,7 +25,7 @@ class YmfmSynthProcessor extends AudioWorkletProcessor {
     };
   }
 
-  async initWasm(wasmBinary) {
+  async initWasm(wasmBinary, rhythmRom) {
     try {
       const mod = await createYmfmSynth({
         instantiateWasm(imports, receiveInstance) {
@@ -41,6 +41,13 @@ class YmfmSynthProcessor extends AudioWorkletProcessor {
       this.mod = mod;
       this.ensureRenderBuffers(128);
       mod._synth_init(Math.round(sampleRate));
+      if (rhythmRom && rhythmRom.byteLength > 0) {
+        const romBytes = new Uint8Array(rhythmRom);
+        const romPtr = mod._malloc(romBytes.length);
+        mod.HEAPU8.set(romBytes, romPtr);
+        mod._synth_load_rhythm_rom(romPtr, romBytes.length);
+        mod._free(romPtr);
+      }
       this.ready = true;
 
       while (this.pendingMessages.length > 0) {

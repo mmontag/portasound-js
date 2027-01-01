@@ -1023,12 +1023,14 @@ class App extends React.Component {
     this.refreshMidiPorts(midiAccess, true);
   };
 
-  handleDemoNoteOn = (note) => {
+  handleDemoNoteOn = (note, _vel, ch) => {
+    if (ch === 9) return;
     this.demoNoteCounts.set(note, (this.demoNoteCounts.get(note) || 0) + 1);
     this.setState({ demoActiveNotes: new Set(this.demoNoteCounts.keys()) });
   };
 
-  handleDemoNoteOff = (note) => {
+  handleDemoNoteOff = (note, ch) => {
+    if (ch === 9) return;
     const count = (this.demoNoteCounts.get(note) || 1) - 1;
     if (count <= 0) this.demoNoteCounts.delete(note);
     else this.demoNoteCounts.set(note, count);
@@ -1110,7 +1112,7 @@ class App extends React.Component {
         : this.builtinSynth;
 
       this.demoPlayer.setTarget(target, {
-        filterDrums: true,
+        filterDrums: !isMulti,
         allowProgramChange: isMulti,
       });
 

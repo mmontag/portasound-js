@@ -149,17 +149,23 @@ export class BuiltinSynth {
       }
 
       const base = (import.meta.env && import.meta.env.BASE_URL) || '/';
-      const wasmUrl = `${base.replace(/\/$/, '')}/synth/ymfm-synth.wasm`;
+      const synthBase = `${base.replace(/\/$/, '')}/synth`;
+      const wasmUrl = `${synthBase}/ymfm-synth.wasm`;
+      const rhythmRomUrl = `${synthBase}/pss480-ryp7.bin`;
 
-      const [wasmResponse] = await Promise.all([
+      const [wasmResponse, rhythmRomResponse] = await Promise.all([
         fetch(wasmUrl),
+        fetch(rhythmRomUrl).catch(() => null),
         ctx.audioWorklet.addModule(workletUrl),
       ]);
 
       if (!wasmResponse.ok) {
         throw new Error(`Failed to load synth WASM (${wasmResponse.status})`);
       }
-      const wasmBinary = await wasmResponse.arrayBuffer();
+      const [wasmBinary, rhythmRom] = await Promise.all([
+        wasmResponse.arrayBuffer(),
+        rhythmRomResponse && rhythmRomResponse.ok ? rhythmRomResponse.arrayBuffer() : Promise.resolve(null),
+      ]);
 
       const node = new AudioWorkletNode(ctx, 'ymfm-synth-processor', {
         numberOfInputs: 0,
@@ -182,7 +188,9 @@ export class BuiltinSynth {
         };
       });
 
-      node.port.postMessage({ type: 'init', wasmBinary }, [wasmBinary]);
+      const transferables = [wasmBinary];
+      if (rhythmRom) transferables.push(rhythmRom);
+      node.port.postMessage({ type: 'init', wasmBinary, rhythmRom }, transferables);
 
       // Load both keyboards' factory ROM voice banks into WASM once
       this.uploadFactoryRomBanks(node);
